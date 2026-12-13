@@ -6,7 +6,7 @@ import TwitchPlayerFrame from './TwitchPlayerFrame';
 
 export type Selection =
   | { type: 'live'; id: string; autoplay: boolean }
-  | { type: 'vod' | 'clip'; id: string; title: string };
+  | { type: 'vod' | 'clip'; autoplay?: boolean; id: string; title: string };
 
 export function twitchUrl({ type, id }: Selection) {
   const slug = encodeURIComponent(id);
@@ -52,7 +52,7 @@ export default function WatchPlayer({ selection, title, parentHost, revision }: 
           type={selection.type}
           id={selection.id}
           parentHost={parentHost}
-          autoplay={selection.type === 'live' && selection.autoplay}
+          autoplay={selection.autoplay}
           title={`Twitch プレイヤー　${title}`}
         />
       ) : (

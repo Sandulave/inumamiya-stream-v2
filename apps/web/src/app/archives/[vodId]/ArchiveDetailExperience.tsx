@@ -134,14 +134,13 @@ export default function ArchiveDetailExperience({
   );
 
   useEffect(() => {
-    if (
-      playbackRequestId === 0 ||
-      !window.matchMedia('(max-width: 767px)').matches
-    ) {
+    if (playbackRequestId === 0) {
       return;
     }
 
     const timer = window.setTimeout(() => {
+      const rect = playerColumnRef.current?.getBoundingClientRect();
+      if (!rect || (rect.top >= 0 && rect.bottom <= window.innerHeight)) return;
       playerColumnRef.current?.scrollIntoView({
         behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
         block: 'start',

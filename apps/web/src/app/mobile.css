@@ -180,7 +180,7 @@
   cursor: pointer;
 }
 
-@media (max-width: 1079px) {
+@media (width < 920px), (width < 1080px) and (not (pointer: fine)) {
   html:has(.watchPage), body:has(.watchPage) {
     overflow: hidden;
     scrollbar-gutter: auto;

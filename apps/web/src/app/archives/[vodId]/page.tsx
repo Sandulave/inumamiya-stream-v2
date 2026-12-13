@@ -218,14 +218,11 @@ export default async function ArchiveDetailPage({ params, searchParams }: Props)
     <main className="page highlightPage">
       <header className="highlightHeader">
         <Link href="/" className="backToArchivesLink">
-          ← アーカイブ一覧へ
+          ← いぬまみやの視聴ページへ
         </Link>
         <div>
-          <p className="pageLabel">Twitch archive</p>
           <h1>{vodMetadata?.title ?? 'アーカイブ視聴'}</h1>
-          <p className="highlightLead">
-            いつもの視聴と、音・チャットから探す見どころ探索を同じプレイヤーで切り替えられます。
-          </p>
+
           <div className="highlightVodMeta">
             <span>アーカイブID: {vodId}</span>
             {vodMetadata ? (

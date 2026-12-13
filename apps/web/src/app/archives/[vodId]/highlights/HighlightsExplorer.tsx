@@ -274,12 +274,36 @@ function TimelineGraph({
         ) : null}
       </div>
       <p className="timelineGuide">
-        上のバーをドラッグして範囲を選び、下の拡大バーをクリックして再生位置を合わせます。
+        上のバーをドラッグして範囲を選び、下の拡大バーをクリックして再生位置を合わせます。左右キーで選び、Enterで再生できます。
       </p>
       <svg
         viewBox="0 0 100 100"
-        role="img"
+        role="slider"
+        tabIndex={0}
         aria-label={title}
+        aria-valuemin={0}
+        aria-valuemax={durationSeconds}
+        aria-valuenow={hoveredTimestamp ?? selectedMomentSeconds ?? 0}
+        aria-valuetext={formatTimestamp(hoveredTimestamp ?? selectedMomentSeconds ?? 0)}
+        onKeyDown={event => {
+          if (!points.length || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+          const current = hoveredTimestamp ?? selectedMomentSeconds ?? 0;
+          const index = points.findIndex(point => getPeakTimestamp(point) >= current);
+          const position = index < 0 ? points.length - 1 : index;
+          let next = position;
+          switch (event.key) {
+            case 'ArrowLeft': case 'ArrowDown': next--; break;
+            case 'ArrowRight': case 'ArrowUp': next++; break;
+            case 'Home': next = 0; break;
+            case 'End': next = points.length - 1; break;
+            case 'Enter': case ' ': onSeek(getPeakTimestamp(points[position])); break;
+            default: return;
+          }
+          event.preventDefault();
+          const point = points[Math.max(0, Math.min(next, points.length - 1))];
+          setHovered(point);
+          setFocusCenterSeconds(point.timestampSeconds);
+        }}
         preserveAspectRatio="none"
         onPointerMove={(event) => {
           const point = pickPoint(event.clientX, event.currentTarget);

@@ -63,8 +63,8 @@ async function check(engine, origin) {
     const video = page.locator('#watch-player iframe');
     const chat = page.locator('#channel-chat iframe');
     const draft = page.frameLocator('#channel-chat iframe').locator('input');
-    const menu = page.locator('[aria-controls="watch-menu"]');
-    const showChat = page.locator('[aria-controls="channel-chat"]');
+    const menu = page.locator('.watchBar [aria-controls="watch-menu"]');
+    const showChat = page.locator('.watchBar [aria-controls="channel-chat"]');
     await video.waitFor();
     await draft.fill('変換中');
     // Emulate a short visual viewport, without faking the iframe's focus handling.
@@ -137,6 +137,60 @@ async function check(engine, origin) {
     await page.locator('.backToLive').click();
     await page.waitForFunction(() => document.querySelector('#watch-player iframe').src.includes('channel=inumamiya'));
     assert.equal(await draft.inputValue(), '変換中');
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const splitter = page.locator('.splitter');
+    await splitter.waitFor();
+    const waitForWidth = width => page.waitForFunction(expected =>
+      document.querySelector('#channel-chat iframe').getBoundingClientRect().width === expected &&
+      document.querySelector('#watch-player iframe').getBoundingClientRect().height > 500, width);
+    await waitForWidth(350);
+    await splitter.focus();
+    const count = loads.length;
+    const initial = await video.boundingBox();
+    const handle = await splitter.boundingBox();
+    const x = handle.x + handle.width / 2;
+    const y = handle.y + 20;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x - 60, y, { steps: 5 });
+    await page.mouse.up();
+    await page.waitForFunction(() => Math.abs(document.querySelector('#channel-chat iframe').getBoundingClientRect().width - 410) <= 1);
+    await splitter.dblclick();
+    await waitForWidth(350);
+    await splitter.press('ArrowLeft');
+    await waitForWidth(366);
+    assert.equal((await chat.boundingBox()).width, 366);
+    await splitter.press('ArrowRight');
+    await waitForWidth(350);
+    await page.keyboard.press('t');
+    await page.waitForSelector('main[data-theater="true"]');
+    await page.waitForFunction(() => document.querySelector('#watch-player iframe').getBoundingClientRect().height === innerHeight - 44);
+    assert.ok((await video.boundingBox()).height > initial.height);
+    await page.keyboard.press('c');
+    await chat.waitFor({state:'hidden'});
+    assert.equal(await chat.isVisible(), false);
+    await page.keyboard.press('c');
+    await page.keyboard.press('Escape');
+    await page.locator('.station [aria-controls="watch-menu"]').click();
+    await page.locator('#tab-feedback').click();
+    await page.locator('.feedbackField textarea').press('t');
+    assert.equal(await page.locator('main').getAttribute('data-theater'), 'false');
+    await page.locator('#tab-archive').click();
+    await page.locator('.station [aria-controls="channel-chat"]').click();
+    assert.equal(await draft.inputValue(), '変換中');
+    assert.equal(loads.length, count);
+    await waitForWidth(350);
+    assert.deepEqual(await video.boundingBox(), initial);
+    await page.keyboard.press('t');
+    await page.keyboard.press('c');
+    await page.waitForFunction(() => {
+      const prefs = JSON.parse(localStorage.getItem('inumamiya.viewer.pc.v1'));
+      return prefs?.theater && !prefs.chat;
+    });
+    await page.reload();
+    await page.waitForSelector('main[data-theater="true"][data-side="none"]');
+    await page.setViewportSize({ width: 414, height: 896 });
+    await chat.waitFor();
     assert.deepEqual(errors, []);
     console.log(engine.name(), sizes.length, 'sizes passed');
   } finally {

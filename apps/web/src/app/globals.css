@@ -1,24 +1,5 @@
 @import "tailwindcss";
 
-:root {
-  --background: #050611;
-  --foreground: #f6f7ff;
-  --muted: #bbc4f7;
-  --muted-soft: #8893ca;
-  --panel: rgba(14, 18, 42, 0.72);
-  --panel-strong: rgba(18, 22, 54, 0.9);
-  --panel-light: rgba(255, 255, 255, 0.075);
-  --border: rgba(210, 218, 255, 0.15);
-  --border-bright: rgba(194, 167, 255, 0.38);
-  --accent: #8b5cf6;
-  --accent-bright: #b78cff;
-  --accent-blue: #65d8ff;
-  --accent-pink: #ff8bd2;
-  --radius: 22px;
-  --radius-lg: 30px;
-  --shadow-soft: 0 22px 70px rgba(0, 0, 0, 0.34);
-  --shadow-glow: 0 0 42px rgba(139, 92, 246, 0.2);
-}
 
 * {
   box-sizing: border-box;
@@ -34,25 +15,8 @@ body {
   min-height: 100vh;
   overflow-x: hidden;
   color: var(--foreground);
-  font-family: Inter, Arial, Helvetica, sans-serif;
-  background:
-    radial-gradient(circle at 16% 8%, rgba(114, 88, 255, 0.38), transparent 28%),
-    radial-gradient(circle at 82% 4%, rgba(101, 216, 255, 0.24), transparent 22%),
-    radial-gradient(circle at 78% 64%, rgba(255, 139, 210, 0.18), transparent 24%),
-    linear-gradient(145deg, #070714 0%, #090d23 43%, #03040b 100%);
-}
-
-body::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  background:
-    linear-gradient(rgba(255, 255, 255, 0.035) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255, 255, 255, 0.025) 1px, transparent 1px);
-  background-size: 72px 72px;
-  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.7), transparent 72%);
+  background: var(--background);
+  font-family: "Hiragino Kaku Gothic ProN", "Yu Gothic Medium", Meiryo, sans-serif;
 }
 
 a,
@@ -367,25 +331,6 @@ button:focus-visible {
   margin: 0;
 }
 
-.twitch-viewer-layout {
-  width: 100%;
-  min-width: 0;
-  display: grid;
-  grid-template-columns: 1fr;
-  grid-template-areas:
-    "player"
-    "actions"
-    "chat"
-    "tabs";
-  gap: 1.25rem;
-  align-items: start;
-}
-
-.viewerMain {
-  min-width: 0;
-  display: contents;
-}
-
 .playerWrapper {
   grid-area: player;
   position: relative;
@@ -471,90 +416,10 @@ button:focus-visible {
   min-height: 520px;
 }
 
-.tabContainer {
-  grid-area: tabs;
-  overflow: hidden;
-  border-radius: var(--radius-lg);
-  border-color: rgba(183, 140, 255, 0.22);
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.085), rgba(255, 255, 255, 0.035)),
-    rgba(10, 13, 32, 0.78);
-}
-
-.tabList {
-  min-width: 0;
-  max-width: 100%;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(8.25rem, 1fr));
-  align-items: end;
-  gap: 0.35rem;
-  overflow-x: visible;
-  padding: 0.65rem 0.65rem 0;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-  background:
-    linear-gradient(90deg, rgba(101, 216, 255, 0.08), rgba(139, 92, 246, 0.13), rgba(255, 139, 210, 0.07)),
-    rgba(5, 7, 18, 0.62);
-}
-
-.tabList::-webkit-scrollbar {
-  height: 8px;
-}
-
-.tabList::-webkit-scrollbar-thumb {
-  border-radius: 999px;
-  background: rgba(183, 140, 255, 0.45);
-}
-
-.tabButton {
-  position: relative;
-  width: 100%;
-  min-width: 118px;
-  min-height: 3rem;
-  padding: 0.82rem 1.05rem;
-  border: 1px solid transparent;
-  border-bottom: 0;
-  border-radius: 18px 18px 0 0;
-  color: #cbd3ff;
-  background: rgba(255, 255, 255, 0.035);
-  font-weight: 900;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.tabButton:hover {
-  color: #ffffff;
-  background: rgba(139, 92, 246, 0.18);
-}
-
-.tabButton.active {
-  color: #ffffff;
-  border-color: rgba(183, 140, 255, 0.35);
-  background:
-    linear-gradient(180deg, rgba(145, 70, 255, 0.45), rgba(16, 20, 48, 0.98));
-  box-shadow:
-    0 -8px 30px rgba(145, 70, 255, 0.22),
-    inset 0 1px 0 rgba(255, 255, 255, 0.14);
-}
-
-.tabButton.active::after {
-  content: "";
-  position: absolute;
-  left: 1rem;
-  right: 1rem;
-  bottom: 0.32rem;
-  height: 3px;
-  border-radius: 999px;
-  background: linear-gradient(90deg, var(--accent-blue), var(--accent-bright), var(--accent-pink));
-  box-shadow: 0 0 16px rgba(183, 140, 255, 0.65);
-}
-
 .tabPanel {
   min-width: 0;
   min-height: 520px;
   padding: clamp(1rem, 2vw, 1.45rem);
-  background:
-    radial-gradient(circle at 20% 0%, rgba(101, 216, 255, 0.08), transparent 26%),
-    rgba(8, 11, 28, 0.74);
 }
 
 .tabPanel[hidden] {
@@ -624,45 +489,8 @@ button:focus-visible {
 .feedbackPostCard {
   position: relative;
   overflow: hidden;
-  border-radius: var(--radius);
-  border: 1px solid rgba(255, 255, 255, 0.115);
-  color: inherit;
   text-decoration: none;
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.075), rgba(255, 255, 255, 0.035)),
-    rgba(15, 18, 44, 0.86);
-  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.07);
 }
-
-.clipCard::before,
-.archiveCard::before,
-.linkCard::before,
-.qrCard::before,
-.gameCard::before,
-.pcSpecCard::before,
-.feedbackForm::before,
-.feedbackPostCard::before {
-  content: "";
-  position: absolute;
-  inset: 0 0 auto;
-  height: 2px;
-  background: linear-gradient(90deg, var(--accent-blue), var(--accent-bright), var(--accent-pink));
-  opacity: 0.48;
-  pointer-events: none;
-}
-
-.clipCard:hover,
-.archiveCard:hover,
-.linkCard:hover,
-.qrCard:hover,
-.gameCard:hover,
-.pcSpecCard:hover,
-.feedbackPostCard:hover {
-  transform: translateY(-3px);
-  border-color: rgba(183, 140, 255, 0.42);
-  box-shadow: 0 26px 68px rgba(0, 0, 0, 0.32), 0 0 34px rgba(139, 92, 246, 0.13);
-}
-
 .archiveCardWrapper,
 .clipCardWrapper {
   display: grid;
@@ -677,31 +505,13 @@ button:focus-visible {
   cursor: default;
 }
 
-.playableCard.canPlay:hover .archiveCard,
-.playableCard.canPlay:hover .clipCard,
-.playableCard.canPlay:focus-visible .archiveCard,
-.playableCard.canPlay:focus-visible .clipCard {
-  transform: translateY(-2px);
-  border-color: rgba(183, 140, 255, 0.5);
-  box-shadow: 0 28px 72px rgba(0, 0, 0, 0.34), 0 0 38px rgba(139, 92, 246, 0.18);
-}
-
-.playableCard.canPlay:active .archiveCard,
-.playableCard.canPlay:active .clipCard {
-  transform: translateY(0);
-}
-
 .playableCard:focus-visible {
   outline: 2px solid rgba(183, 140, 255, 0.95);
   outline-offset: 5px;
   border-radius: var(--radius);
 }
 
-.playableCard.isPlaying .archiveCard,
-.playableCard.isPlaying .clipCard {
-  border-color: rgba(101, 216, 255, 0.42);
-  box-shadow: 0 24px 58px rgba(0, 0, 0, 0.3), 0 0 34px rgba(101, 216, 255, 0.13);
-}
+
 
 .clipThumbnail {
   position: relative;
@@ -1402,58 +1212,6 @@ button:focus-visible {
   }
 }
 
-@media (min-width: 1080px) {
-  .page h1 {
-    white-space: nowrap;
-  }
-
-  .twitch-viewer-layout {
-    grid-template-columns: minmax(0, 1fr) minmax(320px, 390px);
-    grid-template-rows: auto auto auto;
-    align-items: stretch;
-  }
-
-  .viewerMain {
-    display: contents;
-  }
-
-  .playerWrapper {
-    grid-column: 1;
-    grid-row: 1;
-  }
-
-  .playerActions {
-    grid-column: 1;
-    grid-row: 2;
-  }
-
-  .tabContainer {
-    grid-column: 1;
-    grid-row: 3;
-  }
-
-  .chatPanel {
-    grid-column: 2;
-    grid-row: 1;
-    position: sticky;
-    top: 1rem;
-    align-self: stretch;
-    height: auto;
-  }
-
-  .chatWrapper,
-  .chatWrapper iframe {
-    height: 100%;
-    min-height: 0;
-  }
-}
-
-@media (min-width: 1240px) {
-  .clipGrid,
-  .archiveGrid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
 
 @media (max-width: 1080px) {
   .qrGrid {
@@ -1557,10 +1315,12 @@ button:focus-visible {
   }
 }
 
-/* Bright v0.1 redesign: playful personal-media theme */
 :root {
-  --background: #fff8df;
-  --foreground: #20202a;
+  --background: #fffcf2;
+  --sun: #ffcf23;
+  --pine: #106552;
+  --rule: #d9dfd6;
+  --foreground: #202e2b;
   --muted: #5f6072;
   --muted-soft: #7c7d8f;
   --panel: #ffffff;
@@ -1572,33 +1332,14 @@ button:focus-visible {
   --accent-bright: #a37bff;
   --accent-blue: #63c7ff;
   --accent-pink: #ff82b2;
-  --accent-yellow: #ffd84d;
+  --accent-yellow: var(--sun);
   --accent-green: #69d58c;
   --accent-orange: #ff9f5a;
   --radius: 16px;
   --radius-lg: 24px;
-  --shadow-soft: 0 14px 0 rgba(32, 32, 42, 0.12), 0 24px 50px rgba(32, 32, 42, 0.12);
-  --shadow-card: 0 8px 0 rgba(32, 32, 42, 0.1), 0 18px 36px rgba(32, 32, 42, 0.1);
+  --shadow-soft: none;
+  --shadow-card: none;
   --shadow-glow: none;
-}
-
-body {
-  color: var(--foreground);
-  background:
-    radial-gradient(circle at 8% 8%, rgba(255, 216, 77, 0.38), transparent 19rem),
-    radial-gradient(circle at 88% 12%, rgba(99, 199, 255, 0.26), transparent 18rem),
-    radial-gradient(circle at 80% 72%, rgba(255, 130, 178, 0.22), transparent 19rem),
-    linear-gradient(180deg, #fffdf5 0%, #fff8df 56%, #f6fff4 100%);
-}
-
-body::before {
-  z-index: -1;
-  background:
-    radial-gradient(circle, rgba(32, 32, 42, 0.09) 1px, transparent 1.5px),
-    linear-gradient(135deg, transparent 0 48%, rgba(99, 199, 255, 0.12) 48% 52%, transparent 52% 100%);
-  background-size: 28px 28px, 220px 220px;
-  mask-image: none;
-  opacity: 0.56;
 }
 
 a:focus-visible,
@@ -1716,7 +1457,7 @@ button:focus-visible {
   color: #ffffff;
   background: #ff3f5f;
   box-shadow: 5px 5px 0 rgba(32, 32, 42, 0.18);
-  animation: liveBadgeWiggle 1.35s ease-in-out infinite;
+
   transform-origin: 50% 70%;
 }
 
@@ -1739,132 +1480,21 @@ button:focus-visible {
   box-shadow: none;
 }
 
-.playerWrapper {
-  border: 3px solid var(--border);
-  border-radius: 22px;
-  overflow: hidden;
-  background: #080808;
-  box-shadow: 10px 10px 0 rgba(32, 32, 42, 0.12), 0 20px 44px rgba(32, 32, 42, 0.14);
-}
-
-.playerWrapper iframe {
-  border-radius: 0;
-}
-
-.playerActions {
-  padding: 0.15rem 0.25rem 0.25rem;
-}
-
 .subscribeButton,
 .liveWatchButton {
-  min-height: 2.8rem;
-  padding: 0.76rem 1.15rem;
-  border: 2px solid var(--border);
-  color: #ffffff;
-  background: linear-gradient(135deg, #9146ff, #b277ff);
-  box-shadow: 5px 5px 0 rgba(32, 32, 42, 0.14);
-}
-
-.liveWatchButton {
-  color: #20202a;
-  background: var(--accent-yellow);
+  min-height: 44px;
+  padding: 10px 16px;
+  border: none;
+  border-radius: 6px;
+  color: white;
+  background: var(--pine);
+  box-shadow: none;
   cursor: pointer;
 }
 
-.subscribeIcon {
-  color: #20202a;
-  background: #ffd84d;
-  box-shadow: none;
-}
+.subscribeIcon { color: #20202a; background: var(--sun); box-shadow: none; }
+.subscribeButton:hover, .liveWatchButton:hover { text-decoration: underline; }
 
-.subscribeButton:hover,
-.liveWatchButton:hover {
-  border-color: var(--border);
-  background: linear-gradient(135deg, #7d36f0, #ff82b2);
-  box-shadow: 7px 7px 0 rgba(32, 32, 42, 0.14);
-}
-
-.liveWatchButton:hover {
-  color: #20202a;
-  background: #ffffff;
-}
-
-.chatWrapper {
-  border-radius: 22px;
-  background: #ffffff;
-  box-shadow: 10px 10px 0 rgba(32, 32, 42, 0.1);
-}
-
-.tabContainer {
-  overflow: hidden;
-  border-radius: 24px;
-  background: #ffffff;
-}
-
-.tabList {
-  gap: 0.45rem;
-  padding: 0.75rem 0.75rem 0;
-  border-bottom: 2px solid var(--border);
-  background:
-    linear-gradient(90deg, rgba(255, 216, 77, 0.38), rgba(99, 199, 255, 0.28), rgba(255, 130, 178, 0.26)),
-    #fffdf5;
-}
-
-.tabList::-webkit-scrollbar-thumb {
-  background: rgba(32, 32, 42, 0.32);
-}
-
-.tabButton {
-  border: 2px solid var(--border);
-  border-bottom: 0;
-  border-radius: 16px 16px 0 0;
-  color: #20202a;
-  background: #ffffff;
-  box-shadow: 0 -2px 0 rgba(32, 32, 42, 0.05) inset;
-}
-
-.tabButton:hover {
-  color: #20202a;
-  background: #fff1a7;
-}
-
-.tabButton.active {
-  color: #20202a;
-  border-color: var(--border);
-  background: var(--accent-yellow);
-  box-shadow: 0 -6px 0 rgba(255, 255, 255, 0.32) inset;
-  transform: translateY(-3px);
-}
-
-.tabButton:nth-child(2).active {
-  background: #ffd9e9;
-}
-
-.tabButton:nth-child(3).active {
-  background: #dff5ff;
-}
-
-.tabButton:nth-child(4).active {
-  background: #dff8c8;
-}
-
-.tabButton:nth-child(5).active {
-  background: #eadfff;
-}
-
-.tabButton.active::after {
-  left: 0.9rem;
-  right: 0.9rem;
-  bottom: 0.28rem;
-  height: 4px;
-  background: #20202a;
-  box-shadow: none;
-}
-
-.tabPanel {
-  min-height: 520px;
-  background: #fffdf5;
-}
 
 .sectionHeader,
 .clipSectionHeader {
@@ -1924,32 +1554,6 @@ button:focus-visible {
   line-height: 1.3;
 }
 
-.panelTitle::before {
-  content: "";
-  width: 0.9rem;
-  height: 0.9rem;
-  border: 2px solid var(--border);
-  border-radius: 4px;
-  background: var(--accent-blue);
-  transform: rotate(12deg);
-}
-
-.clipSection .panelTitle::before {
-  background: var(--accent-pink);
-}
-
-.linkTabSection .panelTitle::before {
-  background: var(--accent-yellow);
-}
-
-.gameSection .panelTitle::before {
-  background: var(--accent-green);
-}
-
-.pcSpecSection .panelTitle::before {
-  background: var(--accent-bright);
-}
-
 .sortControl {
   display: grid;
   gap: 0.35rem;
@@ -1999,61 +1603,6 @@ button:focus-visible {
   color: #20202a;
   background: #ffffff;
   box-shadow: var(--shadow-card);
-}
-
-.archiveCard {
-  background: linear-gradient(180deg, #ffffff, #f0fbff);
-}
-
-.clipCard {
-  background: linear-gradient(180deg, #ffffff, #fff0f7);
-}
-
-.clipCard::before,
-.archiveCard::before,
-.linkCard::before,
-.qrCard::before,
-.gameCard::before,
-.pcSpecCard::before,
-.feedbackForm::before,
-.feedbackPostCard::before {
-  height: 8px;
-  opacity: 1;
-  background: var(--accent-yellow);
-}
-
-.archiveCard::before {
-  background: linear-gradient(90deg, var(--accent-blue), var(--accent-yellow));
-}
-
-.clipCard::before {
-  background: linear-gradient(90deg, var(--accent-pink), var(--accent-orange));
-}
-
-.clipCard:hover,
-.archiveCard:hover,
-.linkCard:hover,
-.qrCard:hover,
-.gameCard:hover,
-.pcSpecCard:hover,
-.feedbackPostCard:hover,
-.playableCard.canPlay:hover .archiveCard,
-.playableCard.canPlay:hover .clipCard,
-.playableCard.canPlay:focus-visible .archiveCard,
-.playableCard.canPlay:focus-visible .clipCard {
-  border-color: var(--border);
-  box-shadow: 0 12px 0 rgba(32, 32, 42, 0.12), 0 22px 40px rgba(32, 32, 42, 0.12);
-}
-
-.playableCard:focus-visible {
-  outline: 3px solid var(--accent-blue);
-  border-radius: 18px;
-}
-
-.playableCard.isPlaying .archiveCard,
-.playableCard.isPlaying .clipCard {
-  border-color: var(--border);
-  box-shadow: 0 0 0 5px rgba(255, 216, 77, 0.62), var(--shadow-card);
 }
 
 .clipThumbnail {
@@ -3079,82 +2628,7 @@ button:focus-visible {
   font-weight: 1000;
 }
 
-@keyframes liveBadgeWiggle {
-  0%,
-  100% {
-    transform: rotate(3deg) translateY(0);
-  }
-
-  15% {
-    transform: rotate(9deg) translateY(-3px);
-  }
-
-  30% {
-    transform: rotate(-4deg) translateY(2px);
-  }
-
-  45% {
-    transform: rotate(7deg) translateY(-2px);
-  }
-
-  60% {
-    transform: rotate(0deg) translateY(1px);
-  }
-
-  75% {
-    transform: rotate(5deg) translateY(-1px);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .statusBadge.live {
-    animation: none !important;
-  }
-}
-
 @media (min-width: 1080px) {
-  .page h1 {
-    white-space: nowrap;
-  }
-
-  .twitch-viewer-layout {
-    grid-template-columns: minmax(0, 1fr) minmax(320px, 390px);
-    grid-template-rows: auto auto auto;
-    align-items: stretch;
-  }
-
-  .viewerMain {
-    display: contents;
-  }
-
-  .playerWrapper {
-    grid-column: 1;
-    grid-row: 1;
-  }
-
-  .playerActions {
-    grid-column: 1;
-    grid-row: 2;
-  }
-
-  .tabContainer {
-    grid-column: 1;
-    grid-row: 3;
-  }
-
-  .chatPanel {
-    grid-column: 2;
-    grid-row: 1;
-    align-self: stretch;
-    height: auto;
-  }
-
-  .chatWrapper,
-  .chatWrapper iframe {
-    height: 100%;
-    min-height: 0;
-  }
-
   .highlightExplorerLayout {
     grid-template-columns: minmax(0, 1fr) minmax(340px, 420px);
     align-items: start;

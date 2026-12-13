@@ -4,6 +4,7 @@ import { Suspense } from 'react';
 import AnalyticsTracker from './components/AnalyticsTracker';
 import "./globals.css";
 import "./mobile.css";
+import "./station.css";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -36,7 +37,7 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
-      lang="en"
+      lang="ja"
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col">

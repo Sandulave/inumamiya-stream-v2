@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 68" fill="none" stroke="#604423" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
+  <!-- A little street with a rooftop broadcast booth and a doghouse. -->
+  <path fill="#fff9db" stroke="none" d="M0 55q1-9 12-7 2-14 21-10 11-29 31-4 13-3 15 9 16-1 20 12zM273 34q2-9 15-7 10-23 25-5 8-2 12 6 12-1 14 6z"/>
+  <path fill="#ffe579" stroke="none" d="M20 68q59-60 142-19 45-14 83 8 120-48 222 11"/>
+  <path fill="#92be77" d="M29 70q3-12 15-11 4-16 18-9 5-16 22-2 19-1 17 22m207 0q-2-23 20-20 6-22 27-9 12-1 13 13 21-4 22 16m33 0q-2-16 14-14 17-17 23 14"/>
+  <path fill="#fffaf0" d="M84 69V42l29-22 29 22v27"/>
+  <path fill="#f57446" d="m75 43 38-30 37 30-5 6-32-25-33 25z"/>
+  <path fill="#674a2b" d="M102 69V54a11 11 0 0 1 22 0v15"/>
+  <path fill="#fff" d="M108 35q-6-6-6 1-2 6 6 3h9q7 4 6-2 1-7-6-2z"/>
+  <path d="m157 64 11-5m-5-6 8 1m19-12 3-6m6 9 4-4M90 13l-7-4m75 16 9-6" />
+  <path fill="#fff4be" d="M242 69V36h43v33m-47-33v-7h51v7z"/>
+  <path fill="#79bca9" d="M249 42h29v14h-29z"/>
+  <path d="M263 42v14m0-27V12m-7 7q-8-6 0-12m14 0q8 6 0 12m-19 4q-11-10 0-20m24 0q11 10 0 20"/>
+  <circle cx="263" cy="13" r="3" fill="#ef5a39"/>
+  <path fill="#fffcde" d="M373 70V32h43v38M365 35l29-25 30 25z"/>
+  <path fill="#65ad99" d="M382 70V45h13v25m8-26h7v11h-7z"/>
+  <path d="M190 12q5 0 7 5 3-5 8-5m3 9q4 0 6 4 2-4 6-4m215 3q5 0 8 5 2-5 7-5"/>
+</svg>

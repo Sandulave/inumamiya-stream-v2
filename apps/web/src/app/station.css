@@ -1,0 +1,326 @@
+.station, .splitter { display: none; }
+.playerWrapper { overflow: hidden; background: #101413; border: 0; box-shadow: none; }
+.watchBar { background: var(--sun); }
+.watchBar .paneButton[aria-pressed="true"] { background: #fffdf4; border-color: transparent; box-shadow: none; }
+.watchPage .heroSection {
+  border: 0;
+  background: var(--sun);
+  box-shadow: none;
+}
+.watchPage .heroSection::before, .watchPage .heroSection::after { content: none; }
+.watchPage .profileDescription { background: #fffdf4; border: none; box-shadow: none; }
+.watchPage :is(button, a, [tabindex]):focus-visible { outline: 3px solid #007763; outline-offset: -3px; }
+
+@media (min-width: 1080px), (min-width: 920px) and (pointer: fine) {
+  .watchPage {
+    container-type: inline-size;
+    --mast: 68px;
+    --edge: clamp(12px, 1.5vw, 32px);
+    --tools: 56px;
+    --rail: min(var(--chat-width), 45vw);
+    --divider: 14px;
+    --space: 12px;
+    --available: calc(100dvh - var(--mast) - var(--tools) - var(--space));
+    width: 100%;
+    padding: 0;
+    gap: var(--space);
+  }
+  .station {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    height: var(--mast);
+    padding: 0 var(--edge);
+    background: var(--sun);
+    border-bottom: 2px solid #533e20;
+    white-space: nowrap;
+  }
+  .station :is(button, nav, span), .playerActions > a {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: 800;
+    font-size: .875rem;
+  }
+  .station button { cursor: pointer; min-height: 38px; }
+  .station .profileToggle { gap: 10px; }
+  .profileToggle img { filter: drop-shadow(2px 2px white) drop-shadow(-1px -1px white); }
+  .profileToggle strong {
+    font: 1000 1.875rem/1 "Hiragino Maru Gothic ProN", Meiryo, sans-serif;
+    transform: rotate(-3deg);
+    letter-spacing: .04em;
+    paint-order: stroke fill;
+    -webkit-text-stroke: 5px #fffdf4;
+    text-shadow: 0 4px #fffdf4;
+  }
+  .profileToggle:hover span { text-decoration: underline; }
+  .station .airSign {
+    background: #fff6cb;
+    color: #584627;
+    font: 800 .75rem/1 Arial, sans-serif;
+    padding: 7px 10px;
+    letter-spacing: .06em;
+    border-radius: 4px;
+  }
+  .airSign::before { content: ""; width: 7px; height: 7px; background: currentColor; border-radius: 50%; }
+  .station .airSign[data-live="true"], .watchPage .liveWatchButton { background: #b52b32; color: white; }
+  .neighborhood { flex: 1; height: 100%; background: url(/station.svg) center bottom / auto 100% no-repeat; }
+  .station nav button {
+    padding: 0 12px;
+    border-radius: 6px;
+    background: #fff9dc;
+    color: #233532;
+  }
+  .station nav button:hover { background: white; }
+  .station nav button[aria-pressed="true"] { background: #174d40; color: white; }
+  .station nav svg { width: 18px; }
+  .station kbd { font: 12px Arial; border: 1px solid; border-radius: 3px; padding: 2px 4px; }
+  .watchGrid {
+    --stage: max(300px, min(var(--available), (100cqw - 2 * var(--edge) - var(--rail) - var(--divider)) * 9 / 16));
+    display: grid;
+    margin-inline: var(--edge);
+    grid-template-columns: minmax(0, 1fr) var(--divider) var(--rail);
+    grid-template-rows: var(--stage) var(--tools) auto;
+    grid-template-areas: "player split chat" "actions actions actions" "tabs tabs tabs";
+  }
+  .twitch-viewer-layout { display: contents; }
+  .watchPage .playerWrapper { aspect-ratio: auto; min-height: 300px; height: 100%; border-radius: 6px; }
+  .watchPage .chatPanel { min-height: 0; overflow: hidden; overscroll-behavior: contain; }
+  .watchPage .chatWrapper, .watchPage .chatWrapper iframe {
+    display: block;
+    height: 100%;
+    min-height: 0;
+    width: 100%;
+    border: none;
+    border-radius: 6px;
+    box-shadow: none;
+  }
+  .splitter {
+    grid-area: split;
+    display: grid;
+    place-content: center;
+    cursor: col-resize;
+    color: #616f66;
+    touch-action: none;
+    user-select: none;
+  }
+  .splitter:hover, .splitter:active, .splitter:focus-visible { background: var(--sun); color: #163e34; }
+  .watchPage:not([data-side="chat"]) :is(.splitter, .chatPanel),
+  .watchPage:not([data-side="profile"]) .watchInfo { display: none; }
+  .watchPage[data-side="none"] { --rail: 0px; --divider: 0px; }
+  .watchPage:is([data-side="profile"], [data-side="library"]) { --rail: clamp(390px, 34vw, 560px); }
+  .watchInfo, .watchPage[data-side="library"] .watchMenu {
+    display: block;
+    grid-area: chat;
+    min-height: 0;
+    overflow: auto;
+    scrollbar-gutter: stable;
+    overscroll-behavior: contain;
+    container: rail / inline-size;
+    background: #fffdf6;
+  }
+  .watchPage .heroSection { padding: 16px; border-radius: 8px; min-height: auto; }
+  .watchPage .heroStatusBadge, .watchPage .pageLabel, .siteTitleSuffix { display: none; }
+  .heroSection h1 { font-size: 1.5rem; text-shadow: none; }
+  .watchPage .pageHeader { padding: 0; }
+  .watchPage .heroLeft, .watchPage .viewerHeader { gap: 8px; }
+  .watchPage .profileDescription { padding: 10px; font-size: .875rem; }
+  .channelDetails { display: grid; gap: 12px; padding: 14px; font-size: .875rem; overflow-wrap: anywhere; }
+  .channelDetails :is(a, button) { display: flex; align-items: center; gap: 6px; font-weight: bold; cursor: pointer; }
+  .channelDetails a { text-decoration: underline; }
+  .channelDetails .channelActions { display: none; }
+  .playerActions {
+    align-items: center;
+    min-width: 0;
+    padding: 0;
+    flex-wrap: nowrap;
+    white-space: nowrap;
+  }
+  .playerActions strong { flex: 1; overflow: hidden; text-overflow: ellipsis; font-size: 1.0625rem; }
+  .mediaType { max-width: 22%; overflow: hidden; text-overflow: ellipsis; color: var(--pine); font-size: .875rem; font-weight: bold; border-left: 5px solid var(--sun); padding-left: 8px; }
+  .watchPage .playerActions :is(a,button) {
+    min-height: 36px;
+    flex: none;
+    padding: 0 14px;
+    color: var(--pine);
+    background: #e1efe5;
+    border: 0;
+    box-shadow: none;
+    border-radius: 5px;
+    transform: none;
+    font-size: .875rem;
+  }
+  .watchPage .playerActions .subscribeButton { background: var(--sun); color: #382a14; }
+  .watchPage .playerActions .liveWatchButton { background: #b52b32; color: white; }
+  .playerActions .subscribeIcon { display: none; }
+  .playerActions :is(button,a):hover { text-decoration: underline; }
+  .watchPage[data-theater="true"] {
+    --mast: 44px;
+    --edge: 0px;
+    --tools: 0px;
+    --space: 0px;
+    color: #fffdf4;
+    background: #111815;
+  }
+  [data-theater="true"] .station { background: #1a2523; padding: 0 12px; border: 0; }
+  [data-theater="true"] .profileToggle strong { color: var(--sun); text-shadow: none; -webkit-text-stroke: 0; font-size: 1.2rem; }
+  [data-theater="true"] .profileToggle img { width: 36px; filter: none; }
+  [data-theater="true"] .neighborhood { background: none; }
+  [data-theater="true"] .station nav button { background: #33433e; color: white; min-height: 34px; }
+  [data-theater="true"] .station nav button[aria-pressed="true"] { background: var(--sun); color: #202e2b; }
+  [data-theater="true"] .watchGrid { grid-template-rows: max(300px, var(--available)) 56px auto; }
+  [data-theater="true"] .playerActions { padding: 0 16px; }
+  [data-theater="true"] .mediaType { color: var(--sun); }
+  .watchInfo, .watchMenu, .tabContainer { color: var(--foreground); }
+  .watchMenu .tabContainer { min-height: 100dvh; }
+  [data-side="library"] .watchMenu .tabContainer { min-height: 100%; }
+  .watchMenu .tabList { grid-template-columns: repeat(6, minmax(0,1fr)); }
+  .watchMenu :is(.archiveGrid, .clipGrid) { grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); }
+  .watchMenu .tabPanel { padding: 18px 0 36px; }
+}
+
+.tabContainer { grid-area: tabs; min-width: 0; border: none; background: var(--background); box-shadow: none; border-radius: 0; }
+.tabList { display: grid; align-items: stretch; border-bottom: 2px solid var(--pine); }
+.tabButton {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  min-height: 46px;
+  color: #405349;
+  background: #f3efe1;
+  font-weight: 800;
+  border-radius: 6px 6px 0 0;
+}
+.tabButton:hover { background: #fff1ae; }
+.tabButton.active { color: white; background: var(--pine); }
+.tabButton.active svg { color: var(--sun); }
+.tabButton svg { width: 18px; }
+.tabPanel { background: var(--background); }
+.watchMenu .panelTitle { font-size: 1.15rem; }
+.watchMenu .sectionHeader h2::before { content: none; }
+.watchMenu .panelTopBar { align-items: center; flex-wrap: wrap; }
+.watchMenu .sortControlButtons { border: 1px solid var(--rule); box-shadow: none; border-radius: 6px; padding: 2px; }
+.watchMenu .sortButton { border-radius: 4px; box-shadow: none; min-height: 34px; }
+.watchMenu .sortButton.active { background: var(--sun); color: #382a14; }
+.watchMenu :is(.archiveCard, .clipCard, .gameCard, .linkCard, .qrCard, .pcSpecCard, .feedbackForm, .feedbackPostCard) {
+  background: white;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  box-shadow: none;
+  transform: none;
+}
+.watchMenu .playableCard { min-width: 0; gap: 6px; align-content: start; position: relative; }
+.watchMenu .playableCard :is(.archiveCard, .clipCard) { display: block; border: 0; background: none; }
+.watchMenu .clipThumbnail { border-radius: 6px; background: #e7e6db; }
+.watchMenu .clipInfo { padding: 8px 0; gap: 4px; }
+.watchMenu .clipTitle { font-size: 1rem; line-height: 1.5; overflow-wrap: anywhere; }
+.watchMenu .clipMeta { font-size: .8125rem; font-weight: 500; color: #536258; }
+.watchMenu .isPlaying .clipThumbnail { outline: 3px solid var(--pine); outline-offset: -3px; }
+.watchMenu .playingBadge {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  z-index: 1;
+  background: var(--sun);
+  border: 0;
+  border-radius: 4px;
+  min-height: 26px;
+  font-size: .75rem;
+  box-shadow: none;
+  pointer-events: none;
+}
+.watchMenu .archiveActions { gap: 6px; margin: 0; }
+.watchMenu :is(.highlightExploreLink, .gamePlayButton, .loadMoreButton, .feedbackSubmitButton) {
+  border-radius: 5px;
+  border: none;
+  box-shadow: none;
+  background: var(--pine);
+  color: white;
+  min-height: 38px;
+  transform: none;
+}
+.watchMenu .archiveHighlightLink { background: #e1efe5; color: #144939; }
+.watchMenu .gameCard { border-top: 5px solid var(--sun); }
+.watchMenu .linkCard { border-left: 4px solid var(--service-color, var(--pine)); }
+.watchMenu .gameCardLabel, .watchMenu .linkCardGhost { display: none; }
+.watchMenu .tabButton { border: 0; }
+.watchMenu .tabList { gap: 3px; }
+.watchMenu .archiveCardWrapper { grid-template-rows: 1fr auto; }
+.watchMenu .clipTitle { min-height: 3em; }
+.watchMenu .archiveCardWrapper .archiveTitleLink { min-height: max(44px, 3em); }
+.watchMenu .playableCard:hover .clipTitle { text-decoration: underline; }
+.watchMenu .thumbnailPlaceholder { color: #454c45; }
+@media (max-width: 1079px) {
+  .watchMenu .tabButton svg { display: none; }
+}
+@container menu (width > 0px) {
+  .watchMenu .playableCard :is(.archiveCard, .clipCard) { display: grid; }
+  .watchMenu .clipInfo { padding: 0; }
+  .watchMenu .archiveActions > :is(a, button) { min-height: 44px; }
+  .watchMenu .playingBadge { width: auto; top: 0; left: 0; }
+}
+@container rail (width > 0px) {
+  .watchMenu .tabList { grid-template-columns: repeat(3,minmax(0,1fr)); position: sticky; top: 0; z-index: 3; background: var(--background); }
+  .watchMenu .tabButton { font-size: .8125rem; min-height: 38px; }
+  .watchMenu .tabPanel { padding: 12px; min-height: 0; }
+  .watchMenu :is(.archiveGrid, .clipGrid, .linkGrid, .gameGrid, .qrGrid, .pcSpecGrid) { grid-template-columns: minmax(0,1fr); }
+  .watchMenu .playableCard :is(.archiveCard,.clipCard) { display: grid; grid-template-columns: 38% 1fr; gap: 10px; align-items: start; }
+  .watchMenu .clipInfo { padding: 0; }
+  .watchMenu .clipTitle { font-size: .9rem; }
+  .watchMenu .tabContainer { overflow: visible; }
+}
+.highlightPage :is(.highlightHeader, .archiveModeSwitch, .archiveOverviewPanel, .highlightExplorerLayout, .highlightListPanel, .timelineGraph, .momentCard, .highlightEmptyState) {
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: none;
+}
+.highlightPage .highlightHeader { background: var(--sun); }
+.highlightPage .highlightHeader h1 { font-size: clamp(1.2rem,2vw,1.7rem); text-shadow: none; }
+.highlightPage :is(.archiveModeButton,.watchMomentButton,.shareMomentButton,.highlightAboutLink,.backToArchivesLink,.highlightExploreLink) {
+  border: 0;
+  border-radius: 5px;
+  box-shadow: none;
+  color: var(--pine);
+  background: #e1efe5;
+  transform: none;
+}
+.highlightPage :is(.archiveModeButton.active,.watchMomentButton) { color: white; background: var(--pine); }
+.highlightPage .momentCard.isSelected { border-color: var(--pine); background: #fff7cd; }
+.highlightPage .highlightPlayerShell { box-shadow: none; border: 0; border-radius: 6px; }
+
+
+.findTitle { display: flex; align-items: center; gap: 8px; font-size: .85rem; margin-left: auto; }
+.findTitle input { width: 16rem; max-width: 100%; padding: 8px 10px; border: 1px solid #98aa9e; border-radius: 5px; background: white; }
+.findTitle input::placeholder { color: #56655b; }
+@container menu (width > 0px) {
+  .findTitle { order: 3; margin: 0; width: 100%; font-size: 16px; }
+  .findTitle input { flex: 1; min-width: 0; }
+}
+@container rail (width > 0px) {
+  .findTitle { order: 3; margin: 0; width: 100%; }
+  .findTitle input { flex: 1; min-width: 0; }
+}
+.timelineGraph [role="slider"]:focus-visible { outline: 3px solid var(--pine); }
+
+.highlightPage { padding-top: 12px; gap: 12px; }
+.highlightPage .highlightHeader { padding: 12px 16px; gap: 8px; }
+.highlightPage .highlightHeader h1 { line-height: 1.4; overflow-wrap: anywhere; }
+.highlightPage .backToArchivesLink { justify-self: start; background: transparent; color: #283b32; padding: 0; }
+.highlightPage .highlightVodMeta { margin-top: 6px; }
+.highlightPage .highlightVodMeta span { background: none; border: 0; box-shadow: none; padding: 0; min-height: 0; font-weight: 600; }
+.highlightPage :is(.highlightControls,.chapterStrip,.selectedMomentSummary) { border: 1px solid var(--rule); border-radius: 6px; box-shadow: none; }
+.highlightPage .chapterSegment { background: #ffe173; }
+.highlightPage .chapterSegment:nth-child(even) { background: #b2e3cc; }
+.highlightPage .timelineGuide { font-size: .8125rem; }
+@media (min-width: 1080px) {
+  .highlightPage .highlightHeader { grid-template-columns: auto 1fr; gap: 22px; align-items: center; }
+  .highlightPage .backToArchivesLink { padding: 0 14px; background: #fff9dc; }
+  .highlightPage .archiveDetailPlayer { max-height: max(300px, calc(100dvh - 216px)); }
+}
+@media (max-width: 1150px) {
+  .station kbd, .station .profileToggle span { display: none; }
+  .station { gap: 10px; }
+}

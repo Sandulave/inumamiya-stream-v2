@@ -1,12 +1,13 @@
 'use client';
 
 import Image from 'next/image';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 'react';
 import {
   ChevronDown, ExternalLink, ListVideo, Maximize2, MessageCircle,
-  Minimize2, RefreshCw, WifiOff,
+  GripVertical, PanelRight, Minimize2, RefreshCw, WifiOff,
 } from 'lucide-react';
 import type { StreamStatus } from '@/lib/stream-status';
+import { desktopQuery, useDesktopViewer } from './useDesktopViewer';
 import ChatPanel from './ChatPanel';
 import TabPanel, { type TwitchVideo } from './TabPanel';
 import WatchPlayer, { type Selection, twitchUrl } from './WatchPlayer';
@@ -32,6 +33,8 @@ export default function ViewerExperience({
   initialVideoCursor,
   children,
 }: Props) {
+  const pc = useDesktopViewer();
+  const chatVisible = pc.chat && !pc.panel;
   const viewport = useWatchViewport();
   const { status, offline, stale, refresh } = useStreamStatus(initialStream);
   const [pane, setPane] = useState<Pane>('chat');
@@ -65,14 +68,21 @@ export default function ViewerExperience({
     setPane('chat');
     const player = document.getElementById('watch-player');
     player?.focus({ preventScroll: true });
-    if (window.matchMedia('(min-width: 1080px)').matches) {
+    if (window.matchMedia(desktopQuery).matches) {
       const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      player?.scrollIntoView({ behavior: reduced ? 'instant' : 'smooth', block: 'start' });
+      window.scrollTo({ top: 0, behavior: reduced ? 'instant' : 'smooth' });
     }
   }
 
   function selectLive() {
     if (!watchingChannel) setSelection({ type: 'live', id: channel, autoplay: true });
+    showPlayer();
+  }
+
+  function selectMedia(type: 'vod' | 'clip', id: string, title: string) {
+    setSelection(prev => prev.type === type && prev.id === id
+      ? prev
+      : { type, id, title, autoplay: true });
     showPlayer();
   }
 
@@ -104,10 +114,34 @@ export default function ViewerExperience({
     <main
       ref={viewport}
       className="page watchPage"
+      data-theater={pc.theater}
+      data-side={pc.panel ?? (pc.chat ? 'chat' : 'none')}
+      style={{ '--chat-width': pc.width + 'px' } as CSSProperties}
       data-pane={pane}
       data-expanded={expanded}
       lang="ja"
     >
+      <header className="station">
+        <button type="button" className="profileToggle" aria-expanded={pc.panel === 'profile'}
+          aria-controls="channel-info" onClick={() => pc.togglePanel('profile')}>
+          <Image src="/icon.png" width={55} height={55} unoptimized alt="" />
+          <strong>いぬまみや</strong>
+          <span>プロフィール <ChevronDown size={15} /></span>
+        </button>
+        <span className="airSign" data-live={statusText === 'LIVE'} role="status">
+          {statusText}
+          {stale && !offline && <button type="button" onClick={refresh} aria-label="配信状況を再確認"><RefreshCw size={15} /></button>}
+        </span>
+        <div className="neighborhood" aria-hidden="true" />
+        <nav aria-label="視聴レイアウト">
+          <button type="button" aria-pressed={pc.panel === 'library'} aria-controls="watch-menu"
+            onClick={() => pc.togglePanel('library')}><ListVideo />一覧を横に</button>
+          <button type="button" aria-pressed={chatVisible} aria-controls="channel-chat"
+            aria-keyshortcuts="c" onClick={pc.toggleChat}><MessageCircle />チャット<kbd>C</kbd></button>
+          <button type="button" aria-pressed={pc.theater} aria-keyshortcuts="t"
+            onClick={pc.toggleTheater}><PanelRight />{pc.theater ? '通常表示' : 'シアター'}<kbd>T</kbd></button>
+        </nav>
+      </header>
       <div className="watchGrid">
         <section className="watchInfo" ref={info} id="channel-info" aria-label="配信情報" tabIndex={-1}>
           <div className="heroSection">
@@ -195,7 +229,37 @@ export default function ViewerExperience({
             </button>
           </nav>
 
-          <div className="playerActions">{actions}</div>
+          <div className="playerActions">
+            <span className="mediaType">{subtitle || statusText}</span>
+            <strong title={title}>{title}</strong>
+            {selection.type === 'vod' && (
+              <a href={`/archives/${encodeURIComponent(selection.id)}?view=highlights`} className="exploreNow">
+                見どころ探索
+              </a>
+            )}
+            {actions}
+          </div>
+          <div className="splitter" role="separator" tabIndex={0}
+            aria-orientation="vertical" aria-label="チャット幅" aria-controls="channel-chat"
+            aria-valuemin={280} aria-valuemax={620} aria-valuenow={pc.width}
+            title="ドラッグまたは左右キーで幅を調整・ダブルクリックで元に戻す"
+            onPointerDown={event => {
+              if (event.button !== 0) return;
+              event.currentTarget.setPointerCapture(event.pointerId);
+              pc.setDragging(true);
+            }}
+            onPointerMove={pc.drag} onLostPointerCapture={() => pc.setDragging(false)}
+            onDoubleClick={() => pc.resize(350)}
+            onKeyDown={event => {
+              if (event.key === 'ArrowLeft') pc.resize(pc.width + 16);
+              else if (event.key === 'ArrowRight') pc.resize(pc.width - 16);
+              else if (event.key === 'Home') pc.resize(280);
+              else if (event.key === 'End') pc.resize(620);
+              else return;
+              event.preventDefault();
+            }}>
+            <GripVertical size={16} />
+          </div>
           <ChatPanel src={chatSrc} />
           <div id="watch-menu" className="watchMenu">
             <TabPanel
@@ -204,8 +268,8 @@ export default function ViewerExperience({
               initialVideoCursor={initialVideoCursor}
               selectedVideoId={selection.type === 'vod' ? selection.id : undefined}
               selectedClipId={selection.type === 'clip' ? selection.id : undefined}
-              onSelectArchive={(id, title) => { setSelection({ type: 'vod', id, title }); showPlayer(); }}
-              onSelectClip={(id, title) => { setSelection({ type: 'clip', id, title }); showPlayer(); }}
+              onSelectArchive={(id, title) => selectMedia('vod', id, title)}
+              onSelectClip={(id, title) => selectMedia('clip', id, title)}
             />
           </div>
         </section>

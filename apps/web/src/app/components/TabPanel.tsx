@@ -1,6 +1,7 @@
 "use client";
 
 import { KeyboardEvent, ReactNode, useEffect, useRef, useState } from 'react';
+import { Clapperboard, Film, Gamepad2, Link2, Monitor, Send, ChartNoAxesCombined } from 'lucide-react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { games, pcSpecs, profileLinks, qrLinks } from '../../data/streamerData';
@@ -11,6 +12,7 @@ type TwitchClip = {
   url: string;
   embed_url: string;
   creator_name: string;
+  duration?: number;
   title: string;
   thumbnail_url: string;
   view_count: number;
@@ -47,12 +49,12 @@ type ListResponse<K extends keyof MediaItem> = Record<K, MediaItem[K][]> & {
 };
 
 const tabs = [
-  { id: 'archive', label: 'アーカイブ' },
-  { id: 'clips', label: 'クリップ' },
-  { id: 'links', label: 'リンク' },
-  { id: 'games', label: 'ゲーム' },
-  { id: 'pcspec', label: 'PC SPEC' },
-  { id: 'feedback', label: 'ご意見・不具合' },
+  { id: 'archive', icon: Film, label: 'アーカイブ' },
+  { id: 'clips', icon: Clapperboard, label: 'クリップ' },
+  { id: 'links', icon: Link2, label: 'リンク' },
+  { id: 'games', icon: Gamepad2, label: 'ゲーム' },
+  { id: 'pcspec', icon: Monitor, label: 'PC構成' },
+  { id: 'feedback', icon: Send, label: 'ご意見・不具合' },
 ] as const;
 
 type TabId = (typeof tabs)[number]['id'];
@@ -247,7 +249,7 @@ function VideoThumbnail({
 
   return (
     <div className={`clipThumbnail ${failed ? 'thumbnailFallback' : ''}`}>
-      {!failed ? (
+      {src && !failed ? (
         <Image
           src={src}
           alt={alt}
@@ -435,6 +437,18 @@ export default function TabPanel({
   onSelectArchive,
   onSelectClip,
 }: Props) {
+  const [queries, setQueries] = useState({ archive: '', clips: '' });
+  function search(kind: keyof typeof queries, results: number, total: number) {
+    return (
+      <label className="findTitle">
+        <input type="search" value={queries[kind]} aria-label="読み込み済みのタイトルを検索"
+          placeholder="読み込んだタイトルを検索"
+          onChange={event => setQueries({ ...queries, [kind]: event.target.value })} />
+        {queries[kind] && <span role="status">{total}件中 {results}件</span>}
+      </label>
+    );
+  }
+
   const [activeTab, setActiveTab] = useState<TabId>('archive');
   const [feedbackOpened, setFeedbackOpened] = useState(false);
   const clips = useTwitchList('clips', login);
@@ -447,9 +461,13 @@ export default function TabPanel({
   }
 
   function formatVideoThumbnail(url: string) {
-    return url
-      .replace(/%\{width\}/g, '320')
-      .replace(/%\{height\}/g, '180');
+    return (url || '')
+      .replace(/%?\{width\}/g, '640')
+      .replace(/%?\{height\}/g, '360');
+  }
+
+  function matches(title: string, query: string) {
+    return title.normalize('NFKC').toLowerCase().includes(query.trim().normalize('NFKC').toLowerCase());
   }
 
   function sortVideosByMode(items: TwitchVideo[], mode: SortMode) {
@@ -480,6 +498,7 @@ export default function TabPanel({
 
   function formatVideoDate(isoString: string) {
     const date = new Date(isoString);
+    if (!Number.isFinite(date.getTime())) return '日時不明';
     return new Intl.DateTimeFormat('ja-JP', {
       year: 'numeric',
       month: '2-digit',
@@ -501,7 +520,7 @@ export default function TabPanel({
       return `${hours}時間${minutes}分`;
     }
 
-    return `${minutes}分`;
+    return minutes ? `${minutes}分` : `${duration.match(/(\d+)s/)?.[1] ?? 0}秒`;
   }
 
   function onTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
@@ -534,7 +553,8 @@ export default function TabPanel({
   }
 
   function renderArchivePanel() {
-    const displayedVideos = sortVideosByMode(archives.items, archives.sort);
+    const displayedVideos = sortVideosByMode(archives.items, archives.sort)
+      .filter(item => matches(item.title, queries.archive));
 
     return (
       <section className="archiveSection">
@@ -542,6 +562,7 @@ export default function TabPanel({
           <div>
             <h2 className="panelTitle">アーカイブ</h2>
           </div>
+          {search('archive', displayedVideos.length, archives.items.length)}
           <SortControl
             label="アーカイブの並び順"
             value={archives.sort}
@@ -570,9 +591,10 @@ export default function TabPanel({
                     onClick={() => onSelectArchive?.(video.id, video.title)}
                   >
                     <VideoThumbnail
+                      key={video.thumbnail_url}
                       src={formatVideoThumbnail(video.thumbnail_url)}
                       alt={video.title}
-                      sizes="(max-width: 600px) 36vw, 320px"
+                      sizes="(max-width: 600px) 36vw, 400px"
                     />
                   </button>
                   <div className="clipInfo">
@@ -584,9 +606,7 @@ export default function TabPanel({
                     >
                       {video.title}
                     </button>
-                    <p className="clipMeta">公開: {formatVideoDate(video.published_at)}</p>
-                    <p className="clipMeta">長さ: {formatDuration(video.duration)}</p>
-                    <p className="clipMeta">再生数: {video.view_count} 回</p>
+                    <p className="clipMeta">{formatVideoDate(video.published_at)} ・ {formatDuration(video.duration)} ・ {video.view_count.toLocaleString('ja-JP')} 回</p>
                   </div>
                 </div>
                 <div className="archiveActions">
@@ -609,7 +629,7 @@ export default function TabPanel({
                     onClick={(event) => event.stopPropagation()}
                     onKeyDown={(event) => event.stopPropagation()}
                   >
-                    <span aria-hidden="true">✨</span>
+                    <ChartNoAxesCombined size={16} aria-hidden="true" />
                     見どころ探索
                   </Link>
                 </div>
@@ -623,12 +643,14 @@ export default function TabPanel({
   }
 
   function renderClipsPanel() {
+    const displayedClips = clips.items.filter(item => matches(item.title, queries.clips));
     return (
       <section className="clipSection">
         <div className="panelTopBar">
           <div>
             <h2 className="panelTitle">クリップ</h2>
           </div>
+          {search('clips', displayedClips.length, clips.items.length)}
           <SortControl
             label="クリップの並び順"
             value={clips.sort}
@@ -637,7 +659,7 @@ export default function TabPanel({
           />
         </div>
         <div className="clipGrid">
-          {clips.items.map((clip) => {
+          {displayedClips.map((clip) => {
             const isPlaying = selectedClipId === clip.id;
             const canPlay = Boolean(onSelectClip);
 
@@ -659,12 +681,16 @@ export default function TabPanel({
                   <VideoThumbnail
                     src={clip.thumbnail_url}
                     alt=""
-                    sizes="(max-width: 600px) 36vw, 240px"
+                    sizes="(max-width: 600px) 36vw, 400px"
                   />
                   <div className="clipInfo">
                     <p className="clipTitle">{clip.title}</p>
                     <p className="clipMeta">
                       {clip.creator_name} ・ {clip.view_count} 視聴
+                    </p>
+                    <p className="clipMeta">
+                      {clip.created_at && formatVideoDate(clip.created_at)}
+                      {clip.duration != null && ` ・ ${Math.round(clip.duration)}秒`}
                     </p>
                   </div>
                 </div>
@@ -714,7 +740,7 @@ export default function TabPanel({
           ))}
         </div>
         <div className="sectionHeader">
-          <h2>QR LINKS</h2>
+          <h2>スマホで開く</h2>
           <p>スマホで読み取りやすいQRカードです。</p>
         </div>
         <div className="qrGrid">
@@ -750,7 +776,7 @@ export default function TabPanel({
       <section className="gameSection">
         <div className="panelTopBar">
           <div>
-            <h2 className="panelTitle">INUMAMIYA GAMES</h2>
+            <h2 className="panelTitle">いぬまみやのゲーム</h2>
           </div>
         </div>
         <div className="gameGrid">
@@ -778,7 +804,7 @@ export default function TabPanel({
       <section className="pcSpecSection">
         <div className="panelTopBar">
           <div>
-            <h2 className="panelTitle">PC SPEC</h2>
+            <h2 className="panelTitle">PC構成</h2>
           </div>
         </div>
         <div className="pcSpecGrid">
@@ -814,6 +840,7 @@ export default function TabPanel({
             onClick={() => activateTab(tab.id)}
             onKeyDown={(event) => onTabKeyDown(event, index)}
           >
+            <tab.icon aria-hidden="true" />
             {tab.label}
           </button>
         ))}
