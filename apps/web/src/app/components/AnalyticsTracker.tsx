@@ -13,6 +13,8 @@ export default function AnalyticsTracker() {
 
   useEffect(() => {
     if (!/^(\/|\/archives\/\d{1,20})$/.test(pathname) || navigator.doNotTrack === '1') return;
+    // Some WebViews and HTTP LAN previews do not expose this secure-context API.
+    if (typeof window.crypto?.randomUUID !== 'function') return;
     const track = () => {
       if (document.visibilityState !== 'visible' || lastPath.current === pathname) return;
       lastPath.current = pathname;

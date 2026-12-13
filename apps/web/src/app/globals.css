@@ -1749,8 +1749,6 @@ button:focus-visible {
 
 .playerWrapper iframe {
   border-radius: 0;
-  width: calc(100% + 22px);
-  margin-left: 0;
 }
 
 .playerActions {

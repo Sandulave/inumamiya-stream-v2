@@ -1,6 +1,6 @@
 "use client";
 
-import { KeyboardEvent, ReactNode, useRef, useState } from 'react';
+import { KeyboardEvent, ReactNode, useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { games, pcSpecs, profileLinks, qrLinks } from '../../data/streamerData';
@@ -17,7 +17,7 @@ type TwitchClip = {
   created_at: string;
 };
 
-type TwitchVideo = {
+export type TwitchVideo = {
   id: string;
   url: string;
   thumbnail_url: string;
@@ -28,34 +28,21 @@ type TwitchVideo = {
 };
 
 type Props = {
-  clips: TwitchClip[] | null;
   videos: TwitchVideo[] | null;
   login: string;
-  initialClipCursor?: string;
   initialVideoCursor?: string;
   selectedVideoId?: string | null;
   selectedClipId?: string | null;
-  onSelectArchive?: (videoId: string) => void;
-  onSelectClip?: (clipId: string) => void;
+  onSelectArchive?: (videoId: string, title: string) => void;
+  onSelectClip?: (clipId: string, title: string) => void;
 };
 
 type SortMode = 'latest' | 'views';
+type MediaItem = { clips: TwitchClip; videos: TwitchVideo };
+type ListStatus = 'idle' | 'loading' | 'ready' | 'error';
 
-type TwitchClipListResponse = {
-  clips: TwitchClip[];
-  pagination?: {
-    cursor?: string;
-  };
-  hasMore?: boolean;
-  sort?: SortMode;
-};
-
-type TwitchVideoListResponse = {
-  videos: TwitchVideo[];
-  pagination?: {
-    cursor?: string;
-  };
-  hasMore?: boolean;
+type ListResponse<K extends keyof MediaItem> = Record<K, MediaItem[K][]> & {
+  pagination?: { cursor?: string };
   sort?: SortMode;
 };
 
@@ -276,34 +263,128 @@ function VideoThumbnail({
   );
 }
 
-function LoadMoreFooter({
-  cursor,
-  isLoading,
-  status,
-  onLoadMore,
-}: {
-  cursor?: string;
-  isLoading: boolean;
-  status: string | null;
-  onLoadMore: () => void;
-}) {
-  if (!cursor && !status) {
-    return null;
+// A failed request retains its sort and cursor so retry fetches just that page.
+function useTwitchList<K extends keyof MediaItem>(
+  kind: K,
+  login: string,
+  initialItems?: MediaItem[K][] | null,
+  initialCursor?: string,
+) {
+  const [items, setItems] = useState<MediaItem[K][]>(initialItems ?? []);
+  const [sort, setSort] = useState<SortMode>('latest');
+  const [cursor, setCursor] = useState(initialCursor);
+  const [status, setStatus] = useState<ListStatus>(
+    initialItems === undefined ? 'idle' : initialItems === null ? 'error' : 'ready',
+  );
+  const [added, setAdded] = useState<number | null>(null);
+  const request = useRef<AbortController | null>(null);
+
+  useEffect(() => () => request.current?.abort(), []);
+
+  async function load(mode: SortMode, after?: string) {
+    if (request.current) return;
+
+    const controller = new AbortController();
+    request.current = controller;
+    const timeout = window.setTimeout(() => controller.abort(), 20_000);
+    setStatus('loading');
+    setAdded(null);
+    if (!after) {
+      setSort(mode);
+      setItems([]);
+      setCursor(undefined);
+    }
+
+    try {
+      const params = new URLSearchParams({ first: '6', sort: mode });
+      if (after) params.set('after', after);
+      const response = await fetch(
+        `/api/twitch/${kind}/${encodeURIComponent(login)}?${params}`,
+        { signal: controller.signal, cache: 'no-store' },
+      );
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+
+      const data = (await response.json()) as ListResponse<K>;
+      if (!Array.isArray(data[kind]) || (data.sort && data.sort !== mode)) {
+        throw new Error('Unexpected list response');
+      }
+
+      const merged = new Map((after ? items : []).map((item) => [item.id, item]));
+      for (const item of data[kind]) merged.set(item.id, item);
+      setItems([...merged.values()]);
+      setCursor(data.pagination?.cursor);
+      if (after) setAdded(merged.size - items.length);
+      setStatus('ready');
+    } catch {
+      setStatus('error');
+    } finally {
+      window.clearTimeout(timeout);
+      request.current = null;
+    }
   }
+
+  function changeSort(mode: SortMode) {
+    if (mode !== sort) void load(mode);
+  }
+
+  function loadNext() {
+    void load(sort, cursor);
+  }
+
+  return {
+    items,
+    status,
+    sort,
+    changeSort,
+    loadNext,
+    footer: {
+      status,
+      added,
+      empty: items.length === 0,
+      hasMore: Boolean(cursor),
+      onLoad: loadNext,
+    },
+  };
+}
+
+function LoadMoreFooter({
+  label,
+  status,
+  added,
+  empty,
+  hasMore,
+  onLoad,
+}: {
+  label: string;
+  status: ListStatus;
+  added: number | null;
+  empty: boolean;
+  hasMore: boolean;
+  onLoad: () => void;
+}) {
+  let message = '';
+  if (status === 'loading') message = '読み込み中…';
+  else if (status === 'error') message = `${label}を取得できませんでした。`;
+  else if (empty) message = `現在表示できる${label}はありません。`;
+  else if (added !== null) {
+    message = added > 0 ? `${added}件追加しました` : `新しい${label}はありません。`;
+  }
+
+  if (!message && !hasMore) return null;
 
   return (
     <div className="loadMoreFooter">
-      {cursor ? (
+      {message ? <p className="loadMoreStatus" role="status">{message}</p> : null}
+      {hasMore || status === 'error' ? (
         <button
           type="button"
           className="loadMoreButton"
-          onClick={onLoadMore}
-          disabled={isLoading}
+          onClick={onLoad}
+          disabled={status === 'loading'}
         >
-          もっと見る
+          {status === 'error' ? '再試行' : 'もっと見る'}
         </button>
       ) : null}
-      {status ? <p className="loadMoreStatus">{status}</p> : null}
     </div>
   );
 }
@@ -320,7 +401,7 @@ function SortControl({
   isLoading: boolean;
 }) {
   return (
-    <div className="sortControl" aria-label={label}>
+    <div className="sortControl" role="group" aria-label={label}>
       <div className="sortControlButtons">
         <button
           type="button"
@@ -346,10 +427,8 @@ function SortControl({
 }
 
 export default function TabPanel({
-  clips,
   videos,
   login,
-  initialClipCursor,
   initialVideoCursor,
   selectedVideoId,
   selectedClipId,
@@ -357,33 +436,20 @@ export default function TabPanel({
   onSelectClip,
 }: Props) {
   const [activeTab, setActiveTab] = useState<TabId>('archive');
-  const [visibleClips, setVisibleClips] = useState<TwitchClip[] | null>(clips);
-  const [visibleVideos, setVisibleVideos] = useState<TwitchVideo[] | null>(videos);
-  const [clipCursor, setClipCursor] = useState(initialClipCursor);
-  const [videoCursor, setVideoCursor] = useState(initialVideoCursor);
-  const [loadingClips, setLoadingClips] = useState(false);
-  const [loadingVideos, setLoadingVideos] = useState(false);
-  const [clipStatus, setClipStatus] = useState<string | null>(null);
-  const [videoStatus, setVideoStatus] = useState<string | null>(null);
-  const [clipSortMode, setClipSortMode] = useState<SortMode>('latest');
-  const [videoSortMode, setVideoSortMode] = useState<SortMode>('latest');
-  const clipRequestGeneration = useRef(0);
-  const videoRequestGeneration = useRef(0);
+  const [feedbackOpened, setFeedbackOpened] = useState(false);
+  const clips = useTwitchList('clips', login);
+  const archives = useTwitchList('videos', login, videos, initialVideoCursor);
+
+  function activateTab(tab: TabId) {
+    setActiveTab(tab);
+    if (tab === 'clips' && clips.status === 'idle') clips.loadNext();
+    if (tab === 'feedback') setFeedbackOpened(true);
+  }
 
   function formatVideoThumbnail(url: string) {
     return url
       .replace(/%\{width\}/g, '320')
       .replace(/%\{height\}/g, '180');
-  }
-
-  function appendUnique<T extends { id: string }>(current: T[], incoming: T[]) {
-    const existingIds = new Set(current.map((item) => item.id));
-    const uniqueItems = incoming.filter((item) => !existingIds.has(item.id));
-
-    return {
-      items: [...current, ...uniqueItems],
-      added: uniqueItems.length,
-    };
   }
 
   function sortVideosByMode(items: TwitchVideo[], mode: SortMode) {
@@ -400,166 +466,6 @@ export default function TabPanel({
         new Date(b.published_at).getTime() - new Date(a.published_at).getTime()
       );
     });
-  }
-
-  async function loadMoreClips() {
-    if (!clipCursor || loadingClips) return;
-
-    const requestSort = clipSortMode;
-    const requestGeneration = ++clipRequestGeneration.current;
-    setLoadingClips(true);
-    setClipStatus('読み込み中…');
-
-    try {
-      const response = await fetch(
-        `/api/twitch/clips/${encodeURIComponent(login)}?first=6&sort=${requestSort}&after=${encodeURIComponent(clipCursor)}`,
-      );
-
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}`);
-      }
-
-      const data = (await response.json()) as TwitchClipListResponse;
-      if (
-        requestGeneration !== clipRequestGeneration.current ||
-        data.sort !== requestSort
-      ) {
-        return;
-      }
-
-      setVisibleClips((current) => {
-        const base = current ?? [];
-        const { items, added } = appendUnique(base, data.clips);
-        setClipStatus(added > 0 ? `${added}件追加しました` : '新しいクリップはありません');
-        return items;
-      });
-      setClipCursor(data.pagination?.cursor);
-    } catch {
-      setClipStatus('クリップを追加取得できませんでした。');
-    } finally {
-      if (requestGeneration === clipRequestGeneration.current) {
-        setLoadingClips(false);
-      }
-    }
-  }
-
-  async function loadClipsForSort(mode: SortMode) {
-    if ((mode === clipSortMode && visibleClips !== null) || loadingClips) return;
-
-    const requestGeneration = ++clipRequestGeneration.current;
-    setLoadingClips(true);
-    setClipStatus(null);
-    setClipSortMode(mode);
-    setClipCursor(undefined);
-    setVisibleClips([]);
-
-    try {
-      const response = await fetch(
-        `/api/twitch/clips/${encodeURIComponent(login)}?first=6&sort=${mode}`,
-      );
-
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}`);
-      }
-
-      const data = (await response.json()) as TwitchClipListResponse;
-      if (
-        requestGeneration !== clipRequestGeneration.current ||
-        data.sort !== mode
-      ) {
-        return;
-      }
-
-      setVisibleClips(data.clips);
-      setClipCursor(data.pagination?.cursor);
-      setClipStatus(null);
-    } catch {
-      setClipStatus('クリップを取得できませんでした。');
-    } finally {
-      if (requestGeneration === clipRequestGeneration.current) {
-        setLoadingClips(false);
-      }
-    }
-  }
-
-  async function loadMoreVideos() {
-    if (!videoCursor || loadingVideos) return;
-
-    const requestSort = videoSortMode;
-    const requestGeneration = ++videoRequestGeneration.current;
-    setLoadingVideos(true);
-    setVideoStatus('読み込み中…');
-
-    try {
-      const response = await fetch(
-        `/api/twitch/videos/${encodeURIComponent(login)}?first=6&sort=${requestSort}&after=${encodeURIComponent(videoCursor)}`,
-      );
-
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}`);
-      }
-
-      const data = (await response.json()) as TwitchVideoListResponse;
-      if (
-        requestGeneration !== videoRequestGeneration.current ||
-        data.sort !== requestSort
-      ) {
-        return;
-      }
-
-      setVisibleVideos((current) => {
-        const base = current ?? [];
-        const { items, added } = appendUnique(base, data.videos);
-        setVideoStatus(added > 0 ? `${added}件追加しました` : '新しいアーカイブはありません');
-        return sortVideosByMode(items, requestSort);
-      });
-      setVideoCursor(data.pagination?.cursor);
-    } catch {
-      setVideoStatus('アーカイブを追加取得できませんでした。');
-    } finally {
-      if (requestGeneration === videoRequestGeneration.current) {
-        setLoadingVideos(false);
-      }
-    }
-  }
-
-  async function loadVideosForSort(mode: SortMode) {
-    if ((mode === videoSortMode && visibleVideos !== null) || loadingVideos) return;
-
-    const requestGeneration = ++videoRequestGeneration.current;
-    setLoadingVideos(true);
-    setVideoStatus(null);
-    setVideoSortMode(mode);
-    setVideoCursor(undefined);
-    setVisibleVideos([]);
-
-    try {
-      const response = await fetch(
-        `/api/twitch/videos/${encodeURIComponent(login)}?first=6&sort=${mode}`,
-      );
-
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}`);
-      }
-
-      const data = (await response.json()) as TwitchVideoListResponse;
-      if (
-        requestGeneration !== videoRequestGeneration.current ||
-        data.sort !== mode
-      ) {
-        return;
-      }
-
-      setVisibleVideos(sortVideosByMode(data.videos, mode));
-      setVideoCursor(data.pagination?.cursor);
-      setVideoStatus(null);
-    } catch {
-      setVideoStatus('アーカイブを取得できませんでした。');
-    } finally {
-      if (requestGeneration === videoRequestGeneration.current) {
-        setLoadingVideos(false);
-      }
-    }
   }
 
   function onPlayableCardKeyDown(
@@ -599,22 +505,36 @@ export default function TabPanel({
   }
 
   function onTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
-    if (event.key === 'Enter' || event.key === ' ') {
-      event.preventDefault();
-      setActiveTab(tabs[index].id);
+    if (event.altKey || event.metaKey || event.ctrlKey || event.nativeEvent.isComposing) return;
+
+    let target: number;
+    switch (event.key) {
+      case 'ArrowLeft':
+      case 'ArrowUp':
+        target = (index + tabs.length - 1) % tabs.length;
+        break;
+      case 'ArrowRight':
+      case 'ArrowDown':
+        target = (index + 1) % tabs.length;
+        break;
+      case 'Home':
+        target = 0;
+        break;
+      case 'End':
+        target = tabs.length - 1;
+        break;
+      default:
+        return;
     }
+
+    event.preventDefault();
+    const tab = tabs[target].id;
+    document.getElementById(`tab-${tab}`)?.focus();
+    activateTab(tab);
   }
 
   function renderArchivePanel() {
-    if (visibleVideos === null) {
-      return <p>アーカイブを取得できませんでした。</p>;
-    }
-
-    if (visibleVideos.length === 0 && !loadingVideos) {
-      return <p>現在表示できるアーカイブはありません。</p>;
-    }
-
-    const displayedVideos = sortVideosByMode(visibleVideos, videoSortMode);
+    const displayedVideos = sortVideosByMode(archives.items, archives.sort);
 
     return (
       <section className="archiveSection">
@@ -624,9 +544,9 @@ export default function TabPanel({
           </div>
           <SortControl
             label="アーカイブの並び順"
-            value={videoSortMode}
-            onChange={loadVideosForSort}
-            isLoading={loadingVideos}
+            value={archives.sort}
+            onChange={archives.changeSort}
+            isLoading={archives.status === 'loading'}
           />
         </div>
         <div className="archiveGrid">
@@ -647,12 +567,12 @@ export default function TabPanel({
                     className="archiveThumbnailLink"
                     aria-label={`${video.title} を見る`}
                     disabled={!canPlay}
-                    onClick={() => onSelectArchive?.(video.id)}
+                    onClick={() => onSelectArchive?.(video.id, video.title)}
                   >
                     <VideoThumbnail
                       src={formatVideoThumbnail(video.thumbnail_url)}
                       alt={video.title}
-                      sizes="(max-width: 768px) 100vw, 320px"
+                      sizes="(max-width: 600px) 36vw, 320px"
                     />
                   </button>
                   <div className="clipInfo">
@@ -660,7 +580,7 @@ export default function TabPanel({
                       type="button"
                       className="clipTitle archiveTitleLink"
                       disabled={!canPlay}
-                      onClick={() => onSelectArchive?.(video.id)}
+                      onClick={() => onSelectArchive?.(video.id, video.title)}
                     >
                       {video.title}
                     </button>
@@ -671,19 +591,20 @@ export default function TabPanel({
                 </div>
                 <div className="archiveActions">
                   {isPlaying ? (
-                    <span className="playingBadge">再生中</span>
+                    <span className="playingBadge">選択中</span>
                   ) : null}
                   <button
                     type="button"
                     className="highlightExploreLink archiveWatchLink"
                     disabled={!canPlay}
-                    onClick={() => onSelectArchive?.(video.id)}
+                    onClick={() => onSelectArchive?.(video.id, video.title)}
                   >
                     <span aria-hidden="true">▶</span>
                     見る
                   </button>
                   <Link
                     href={highlightsHref}
+                    prefetch={false}
                     className="highlightExploreLink archiveHighlightLink"
                     onClick={(event) => event.stopPropagation()}
                     onKeyDown={(event) => event.stopPropagation()}
@@ -695,22 +616,13 @@ export default function TabPanel({
               </article>
             );
           })}
-          <LoadMoreFooter
-            cursor={videoCursor}
-            isLoading={loadingVideos}
-            status={videoStatus}
-            onLoadMore={loadMoreVideos}
-          />
+          <LoadMoreFooter label="アーカイブ" {...archives.footer} />
         </div>
       </section>
     );
   }
 
   function renderClipsPanel() {
-    if (visibleClips === null) {
-      return <p>クリップの取得に失敗しました。</p>;
-    }
-
     return (
       <section className="clipSection">
         <div className="panelTopBar">
@@ -719,13 +631,13 @@ export default function TabPanel({
           </div>
           <SortControl
             label="クリップの並び順"
-            value={clipSortMode}
-            onChange={loadClipsForSort}
-            isLoading={loadingClips}
+            value={clips.sort}
+            onChange={clips.changeSort}
+            isLoading={clips.status === 'loading'}
           />
         </div>
         <div className="clipGrid">
-          {visibleClips.map((clip) => {
+          {clips.items.map((clip) => {
             const isPlaying = selectedClipId === clip.id;
             const canPlay = Boolean(onSelectClip);
 
@@ -736,23 +648,19 @@ export default function TabPanel({
                 role={canPlay ? 'button' : undefined}
                 tabIndex={canPlay ? 0 : undefined}
                 aria-disabled={canPlay ? undefined : true}
-                onClick={canPlay ? () => onSelectClip?.(clip.id) : undefined}
+                onClick={canPlay ? () => onSelectClip?.(clip.id, clip.title) : undefined}
                 onKeyDown={
                   canPlay
-                    ? (event) => onPlayableCardKeyDown(event, () => onSelectClip?.(clip.id))
+                    ? (event) => onPlayableCardKeyDown(event, () => onSelectClip?.(clip.id, clip.title))
                     : undefined
                 }
               >
                 <div className="clipCard">
-                  <div className="clipThumbnail">
-                    <Image
-                      src={clip.thumbnail_url}
-                      alt={clip.title}
-                      fill
-                      sizes="(max-width: 768px) 100vw, 240px"
-                      style={{ objectFit: 'cover' }}
-                    />
-                  </div>
+                  <VideoThumbnail
+                    src={clip.thumbnail_url}
+                    alt=""
+                    sizes="(max-width: 600px) 36vw, 240px"
+                  />
                   <div className="clipInfo">
                     <p className="clipTitle">{clip.title}</p>
                     <p className="clipMeta">
@@ -762,26 +670,21 @@ export default function TabPanel({
                 </div>
                 {isPlaying ? (
                   <div className="archiveActions">
-                    <span className="playingBadge">再生中</span>
+                    <span className="playingBadge">選択中</span>
                   </div>
                 ) : null}
               </article>
             );
           })}
-          <LoadMoreFooter
-            cursor={clipCursor}
-            isLoading={loadingClips}
-            status={clipStatus}
-            onLoadMore={loadMoreClips}
-          />
+          <LoadMoreFooter label="クリップ" {...clips.footer} />
         </div>
       </section>
     );
   }
 
   const tabPanels = {
-    archive: renderArchivePanel(),
-    clips: renderClipsPanel(),
+    archive: activeTab === 'archive' ? renderArchivePanel() : null,
+    clips: activeTab === 'clips' ? renderClipsPanel() : null,
     links: (
       <section className="linkTabSection">
         <div className="panelTopBar">
@@ -892,7 +795,7 @@ export default function TabPanel({
         </div>
       </section>
     ),
-    feedback: <FeedbackBoard />,
+    feedback: <FeedbackBoard opened={feedbackOpened} />,
   } satisfies Record<TabId, ReactNode>;
 
   return (
@@ -908,7 +811,7 @@ export default function TabPanel({
             id={`tab-${tab.id}`}
             tabIndex={activeTab === tab.id ? 0 : -1}
             className={`tabButton ${activeTab === tab.id ? 'active' : ''}`}
-            onClick={() => setActiveTab(tab.id)}
+            onClick={() => activateTab(tab.id)}
             onKeyDown={(event) => onTabKeyDown(event, index)}
           >
             {tab.label}
@@ -924,7 +827,7 @@ export default function TabPanel({
           hidden={activeTab !== tab.id}
           className="tabPanel"
         >
-          {activeTab === tab.id ? tabPanels[tab.id] : null}
+          {activeTab === tab.id || tab.id === 'feedback' ? tabPanels[tab.id] : null}
         </div>
       ))}
     </div>

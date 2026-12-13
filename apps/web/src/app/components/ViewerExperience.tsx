@@ -1,192 +1,215 @@
-"use client";
+'use client';
 
-import { useCallback, useMemo, useRef, useState } from 'react';
-import TabPanel from './TabPanel';
-import TwitchPlayerFrame from './TwitchPlayerFrame';
-
-type TwitchClip = {
-  id: string;
-  url: string;
-  embed_url: string;
-  creator_name: string;
-  title: string;
-  thumbnail_url: string;
-  view_count: number;
-  created_at: string;
-};
-
-type TwitchVideo = {
-  id: string;
-  stream_id: string;
-  user_id: string;
-  user_login: string;
-  user_name: string;
-  title: string;
-  description: string;
-  created_at: string;
-  published_at: string;
-  url: string;
-  thumbnail_url: string;
-  view_count: number;
-  type: string;
-  duration: string;
-};
-
-type SelectedContent =
-  | { type: 'vod'; id: string }
-  | { type: 'clip'; id: string }
-  | null;
+import Image from 'next/image';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
+import {
+  ChevronDown, ExternalLink, ListVideo, Maximize2, MessageCircle,
+  Minimize2, RefreshCw, WifiOff,
+} from 'lucide-react';
+import type { StreamStatus } from '@/lib/stream-status';
+import ChatPanel from './ChatPanel';
+import TabPanel, { type TwitchVideo } from './TabPanel';
+import WatchPlayer, { type Selection, twitchUrl } from './WatchPlayer';
+import { useStreamStatus } from './useStreamStatus';
+import { useWatchViewport } from './useWatchViewport';
 
 type Props = {
   channel: string;
   parentHost: string;
-  isLive: boolean;
-  userLogin: string;
-  clips: TwitchClip[] | null;
+  initialStream: StreamStatus | null;
   videos: TwitchVideo[] | null;
-  initialClipCursor?: string;
   initialVideoCursor?: string;
+  children: ReactNode;
 };
 
-function buildPlayerRoute(type: 'vod' | 'clip', id: string) {
-  const params = new URLSearchParams({ type, id });
-
-  return `/twitch-player?${params.toString()}`;
-}
+type Pane = 'chat' | 'menu' | 'info';
 
 export default function ViewerExperience({
   channel,
   parentHost,
-  isLive,
-  userLogin,
-  clips,
+  initialStream,
   videos,
-  initialClipCursor,
   initialVideoCursor,
+  children,
 }: Props) {
-  const latestVideoId = useMemo(() => {
-    if (!videos || videos.length === 0) return null;
-    return videos[0].id;
-  }, [videos]);
+  const viewport = useWatchViewport();
+  const { status, offline, stale, refresh } = useStreamStatus(initialStream);
+  const [pane, setPane] = useState<Pane>('chat');
+  const info = useRef<HTMLElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [revision, setRevision] = useState(0);
+  // Changes to channel availability must never replace a viewer's selection.
+  const [selection, setSelection] = useState<Selection>(() => {
+    const latest = videos?.[0];
+    return initialStream?.isLive === false && latest
+      ? { type: 'vod', id: latest.id, title: latest.title }
+      : { type: 'live', id: channel, autoplay: false };
+  });
 
-  const [selectedContent, setSelectedContent] = useState<SelectedContent>(null);
-  const [livePlayerNonce, setLivePlayerNonce] = useState(0);
-  const [liveAutoplay, setLiveAutoplay] = useState(false);
-  const playerRef = useRef<HTMLDivElement | null>(null);
+  const isLive = status?.isLive;
+  const watchingChannel = selection.type === 'live';
+  const statusText = offline ? '通信オフライン' : stale ? '状況不明' : isLive ? 'LIVE' : 'OFF AIR';
+  const title = watchingChannel
+    ? status?.title || (isLive === false ? '現在は配信していません' : 'いぬまみや')
+    : selection.title;
+  const subtitle = watchingChannel ? status?.game : selection.type === 'vod' ? 'アーカイブ' : 'クリップ';
+  const chatSrc = `https://www.twitch.tv/embed/${channel}/chat?parent=${encodeURIComponent(parentHost)}`;
 
-  const liveIframeSrc = useMemo(() => {
-    const parentParam = `parent=${encodeURIComponent(parentHost)}`;
-    const autoplayParam = `autoplay=${liveAutoplay ? 'true' : 'false'}`;
+  // The desktop profile precedes the player in document order.
+  useEffect(() => {
+    if (pane === 'info') info.current?.focus({ preventScroll: true });
+  }, [pane]);
 
-    return `https://player.twitch.tv/?channel=${encodeURIComponent(channel)}&${parentParam}&${autoplayParam}`;
-  }, [channel, liveAutoplay, parentHost]);
-
-  const embeddedContent = useMemo(() => {
-    if (selectedContent?.type === 'clip') {
-      return selectedContent;
+  function showPlayer() {
+    setExpanded(false);
+    setPane('chat');
+    const player = document.getElementById('watch-player');
+    player?.focus({ preventScroll: true });
+    if (window.matchMedia('(min-width: 1080px)').matches) {
+      const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      player?.scrollIntoView({ behavior: reduced ? 'instant' : 'smooth', block: 'start' });
     }
+  }
 
-    if (selectedContent?.type === 'vod') {
-      return selectedContent;
-    }
+  function selectLive() {
+    if (!watchingChannel) setSelection({ type: 'live', id: channel, autoplay: true });
+    showPlayer();
+  }
 
-    if (!isLive && latestVideoId) {
-      return { type: 'vod', id: latestVideoId } as const;
-    }
+  function changePane(next: Pane) {
+    setExpanded(false);
+    setPane(next);
+  }
 
-    return null;
-  }, [isLive, latestVideoId, selectedContent]);
-
-  const handleSelectArchive = useCallback((videoId: string) => {
-    setSelectedContent({ type: 'vod', id: videoId });
-    playerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }, []);
-
-  const handleSelectClip = useCallback((clipId: string) => {
-    setSelectedContent({ type: 'clip', id: clipId });
-    playerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }, []);
-
-  const handleSelectLive = useCallback(() => {
-    setSelectedContent(null);
-    setLiveAutoplay(true);
-    setLivePlayerNonce((current) => current + 1);
-    playerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }, []);
+  const actions = (
+    <>
+      <a
+        href={`https://subs.twitch.tv/${channel}`}
+        target="_blank"
+        rel="noreferrer noopener"
+        className="subscribeButton"
+      >
+        <span className="subscribeIcon" aria-hidden="true">★</span>
+        サブスクする
+      </a>
+      {isLive && (
+        <button type="button" className="liveWatchButton" onClick={selectLive}>
+          {watchingChannel ? '配信へ移動' : '配信を見る'}
+        </button>
+      )}
+    </>
+  );
 
   return (
-    <>
-      <div className="playerWrapper" ref={playerRef}>
-        {embeddedContent ? (
-          embeddedContent.type === 'vod' ? (
-            <TwitchPlayerFrame
-              key={`${embeddedContent.type}-${embeddedContent.id}`}
-              type="vod"
-              id={embeddedContent.id}
-              parentHost={parentHost}
-              title="Twitch Player"
-            />
-          ) : (
-            <iframe
-              key={`${embeddedContent.type}-${embeddedContent.id}`}
-              src={buildPlayerRoute(embeddedContent.type, embeddedContent.id)}
-              title="Twitch Player"
-              allow="autoplay; fullscreen"
-              allowFullScreen
-              frameBorder="0"
-              scrolling="no"
-            />
-          )
-        ) : (
-          <iframe
-            key={`live-${channel}-${livePlayerNonce}`}
-            src={liveIframeSrc}
-            title="Twitch Live Player"
-            allow="autoplay; fullscreen"
-            allowFullScreen
-            frameBorder="0"
-            scrolling="no"
-          />
-        )}
-      </div>
-      <div className="playerActions">
-        <a
-          href={`https://subs.twitch.tv/${userLogin}`}
-          target="_blank"
-          rel="noreferrer noopener"
-          className="subscribeButton"
-        >
-          <span className="subscribeIcon" aria-hidden="true">{"\u2605"}</span>
-          {"\u30b5\u30d6\u30b9\u30af\u3059\u308b"}
-        </a>
-        {isLive ? (
-          <button
-            type="button"
-            className="liveWatchButton"
-            onClick={handleSelectLive}
-          >
-            {"\u914d\u4fe1\u3092\u898b\u308b"}
-          </button>
-        ) : null}
-      </div>
+    <main
+      ref={viewport}
+      className="page watchPage"
+      data-pane={pane}
+      data-expanded={expanded}
+      lang="ja"
+    >
+      <div className="watchGrid">
+        <section className="watchInfo" ref={info} id="channel-info" aria-label="配信情報" tabIndex={-1}>
+          <div className="heroSection">
+            <div className="heroStatusBadge">
+              <span className={`statusBadge ${isLive && !offline && !stale ? 'live' : 'offair'}`}>
+                {statusText}
+              </span>
+            </div>
+            {children}
+          </div>
+          {(offline || stale) && (
+            <div className="statusBanner" role="status">
+              {offline ? 'ネットワークに接続されていません。' : '配信状況を確認できませんでした。'}
+              {!offline && <button type="button" onClick={refresh}>再確認</button>}
+            </div>
+          )}
+          <div className="channelDetails">
+            <p>{subtitle}</p>
+            <h2>{title}</h2>
+            <div className="channelActions">{actions}</div>
+            <a href={twitchUrl(selection)} target="_blank" rel="noopener noreferrer">
+              Twitchで見る <ExternalLink size={17} aria-hidden="true" />
+            </a>
+            <a href={`https://www.twitch.tv/popout/${channel}/chat`} target="_blank" rel="noopener noreferrer">
+              Twitchでチャットを開く <ExternalLink size={17} aria-hidden="true" />
+            </a>
+            <p>チャットはチャンネル共通です。ログインや投稿ができない場合はTwitchで開いてください。</p>
+            <button type="button" onClick={() => { setRevision(n => n + 1); showPlayer(); }}>
+              <RefreshCw size={17} aria-hidden="true" /> 映像を再読み込み
+            </button>
+          </div>
+        </section>
 
-      <TabPanel
-        clips={clips}
-        videos={videos}
-        login={userLogin}
-        initialClipCursor={initialClipCursor}
-        initialVideoCursor={initialVideoCursor}
-        selectedVideoId={
-          selectedContent?.type === 'vod'
-            ? selectedContent.id
-            : selectedContent === null && !isLive
-              ? latestVideoId
-              : undefined
-        }
-        selectedClipId={selectedContent?.type === 'clip' ? selectedContent.id : undefined}
-        onSelectArchive={handleSelectArchive}
-        onSelectClip={handleSelectClip}
-      />
-    </>
+        <section className="twitch-viewer-layout" aria-label="視聴エリア">
+          <WatchPlayer selection={selection} title={title} parentHost={parentHost} revision={revision} />
+
+          <nav className="watchBar" aria-label="視聴画面の切り替え">
+            <button
+              type="button"
+              className="channelButton"
+              aria-controls="channel-info"
+              aria-expanded={pane === 'info'}
+              aria-label={`いぬまみやの配信情報とプロフィール　${statusText}`}
+              onClick={() => changePane(pane === 'info' ? 'chat' : 'info')}
+            >
+              <Image src="/icon.png" width={40} height={40} alt="" unoptimized loading="eager" />
+              <span className="channelSummary">
+                <strong>いぬまみや <ChevronDown size={14} aria-hidden="true" /></strong>
+                <span aria-live="polite">
+                  {offline && <WifiOff size={14} aria-hidden="true" />}
+                  <b className={isLive && !offline && !stale ? 'onAir' : ''}>{statusText}</b>
+                  {subtitle}
+                </span>
+              </span>
+            </button>
+            {isLive && !watchingChannel && (
+              <button type="button" className="backToLive" onClick={selectLive}>ライブへ</button>
+            )}
+            <button
+              type="button"
+              className="paneButton"
+              aria-controls="channel-chat"
+              aria-pressed={pane === 'chat'}
+              onClick={() => changePane('chat')}
+            >
+              <MessageCircle aria-hidden="true" /> チャット
+            </button>
+            <button
+              type="button"
+              className="paneButton"
+              aria-controls="watch-menu"
+              aria-pressed={pane === 'menu'}
+              onClick={() => changePane('menu')}
+            >
+              <ListVideo aria-hidden="true" /> メニュー
+            </button>
+            <button
+              type="button"
+              className="expandPlayer"
+              aria-label={expanded ? '映像とパネルを並べる' : '映像を広げる'}
+              aria-pressed={expanded}
+              onClick={() => setExpanded(!expanded)}
+            >
+              {expanded ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}
+            </button>
+          </nav>
+
+          <div className="playerActions">{actions}</div>
+          <ChatPanel src={chatSrc} />
+          <div id="watch-menu" className="watchMenu">
+            <TabPanel
+              videos={videos}
+              login={channel}
+              initialVideoCursor={initialVideoCursor}
+              selectedVideoId={selection.type === 'vod' ? selection.id : undefined}
+              selectedClipId={selection.type === 'clip' ? selection.id : undefined}
+              onSelectArchive={(id, title) => { setSelection({ type: 'vod', id, title }); showPlayer(); }}
+              onSelectClip={(id, title) => { setSelection({ type: 'clip', id, title }); showPlayer(); }}
+            />
+          </div>
+        </section>
+      </div>
+    </main>
   );
 }

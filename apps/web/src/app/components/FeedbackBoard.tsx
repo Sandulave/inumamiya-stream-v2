@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 type FeedbackPost = {
   id: string;
@@ -16,64 +16,56 @@ type FeedbackListResponse = {
 const MAX_NAME_LENGTH = 30;
 const MAX_MESSAGE_LENGTH = 500;
 
-export default function FeedbackBoard() {
-  const [posts, setPosts] = useState<FeedbackPost[]>([]);
+export default function FeedbackBoard({ opened }: { opened: boolean }) {
+  const [posts, setPosts] = useState<FeedbackPost[] | null>(null);
   const [name, setName] = useState('');
   const [message, setMessage] = useState('');
   const [isLoading, setIsLoading] = useState(true);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [deletingPostIds, setDeletingPostIds] = useState<Set<string>>(
     () => new Set(),
   );
   const [status, setStatus] = useState<string | null>(null);
 
-  const trimmedMessage = useMemo(() => message.trim(), [message]);
-  const canSubmit = trimmedMessage.length > 0 && !isSubmitting;
+  const canSubmit = message.trim().length > 0 && !isLoading && !isSubmitting;
 
   useEffect(() => {
-    let isMounted = true;
+    if (!opened) return;
+
+    const controller = new AbortController();
+    const { signal } = controller;
+    const timeout = window.setTimeout(() => controller.abort(), 20_000);
+    let disposed = false;
 
     async function loadPosts() {
-      setIsLoading(true);
-      setStatus(null);
-
       try {
-        const response = await fetch('/api/feedback', { cache: 'no-store' });
-
-        if (!response.ok) {
-          throw new Error(`HTTP ${response.status}`);
-        }
+        const response = await fetch('/api/feedback', { cache: 'no-store', signal });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
 
         const data = (await response.json()) as FeedbackListResponse;
-
-        if (isMounted) {
-          setPosts(data.posts);
-        }
+        if (!disposed) setPosts(data.posts);
       } catch {
-        if (isMounted) {
-          setStatus('投稿を読み込めませんでした。少し時間をおいて再度お試しください。');
-        }
+        if (!disposed) setPosts(null);
       } finally {
-        if (isMounted) {
-          setIsLoading(false);
-        }
+        window.clearTimeout(timeout);
+        if (!disposed) setIsLoading(false);
       }
     }
 
     void loadPosts();
-
     return () => {
-      isMounted = false;
+      disposed = true;
+      window.clearTimeout(timeout);
+      controller.abort();
     };
-  }, []);
+  }, [opened, loadAttempt]);
 
-  async function submitFeedback(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  // Keep the draft in memory after first use, including while this tab is hidden.
+  if (!opened) return null;
 
-    if (!canSubmit) {
-      setStatus('メッセージを入力してください。');
-      return;
-    }
+  async function submitFeedback() {
+    if (!canSubmit) return;
 
     setIsSubmitting(true);
     setStatus(null);
@@ -92,7 +84,7 @@ export default function FeedbackBoard() {
       }
 
       const created = (await response.json()) as FeedbackPost;
-      setPosts((current) => [created, ...current].slice(0, 50));
+      setPosts((current) => [created, ...(current ?? [])].slice(0, 50));
       setName('');
       setMessage('');
       setStatus('投稿しました。ありがとうございます。');
@@ -119,7 +111,7 @@ export default function FeedbackBoard() {
         throw new Error(`HTTP ${response.status}`);
       }
 
-      setPosts((current) => current.filter((post) => post.id !== postId));
+      setPosts((current) => (current ?? []).filter((post) => post.id !== postId));
       setStatus('削除しました。');
     } catch {
       setStatus('削除できませんでした。少し時間をおいて再度お試しください。');
@@ -155,12 +147,14 @@ export default function FeedbackBoard() {
         </div>
       </div>
 
-      <form className="feedbackForm" onSubmit={submitFeedback}>
+      {/* Only the explicit button sends. Enter may be confirming an IME conversion. */}
+      <form className="feedbackForm" onSubmit={(event) => event.preventDefault()}>
         <label className="feedbackField">
           <span>名前（任意）</span>
           <input
             type="text"
             value={name}
+            readOnly={isSubmitting}
             maxLength={MAX_NAME_LENGTH}
             placeholder="名無しさん"
             onChange={(event) => setName(event.target.value)}
@@ -170,6 +164,7 @@ export default function FeedbackBoard() {
           <span>メッセージ</span>
           <textarea
             value={message}
+            readOnly={isSubmitting}
             required
             maxLength={MAX_MESSAGE_LENGTH}
             rows={4}
@@ -179,19 +174,34 @@ export default function FeedbackBoard() {
         </label>
         <div className="feedbackFormFooter">
           <span>{message.length}/{MAX_MESSAGE_LENGTH}</span>
-          <button type="submit" disabled={!canSubmit}>
+          <button type="button" onClick={submitFeedback} disabled={!canSubmit}>
             {isSubmitting ? '投稿中...' : '投稿する'}
           </button>
         </div>
-        {status ? <p className="feedbackStatus">{status}</p> : null}
+        {status ? <p className="feedbackStatus" role="status">{status}</p> : null}
       </form>
 
       <div className="feedbackPosts">
         {isLoading ? <p className="feedbackEmpty">読み込み中...</p> : null}
-        {!isLoading && posts.length === 0 ? (
+        {!isLoading && posts === null ? (
+          <div className="loadMoreFooter">
+            <p className="loadMoreStatus" role="status">投稿を読み込めませんでした。</p>
+            <button
+              type="button"
+              className="loadMoreButton"
+              onClick={() => {
+                setIsLoading(true);
+                setLoadAttempt((value) => value + 1);
+              }}
+            >
+              再試行
+            </button>
+          </div>
+        ) : null}
+        {!isLoading && posts?.length === 0 ? (
           <p className="feedbackEmpty">まだ投稿はありません。</p>
         ) : null}
-        {posts.map((post) => (
+        {posts?.map((post) => (
           <article key={post.id} className="feedbackPostCard">
             <div className="feedbackPostHeader">
               <div>

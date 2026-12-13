@@ -1,6 +1,3 @@
-/* The existing desktop layout stays in globals.css. */
-.mobileChatToggle { display: none; }
-
 .twitchVodPlayer { position: absolute; inset: 0; }
 .twitchPlaybackNotice {
   position: absolute;
@@ -58,93 +55,8 @@
     gap: 16px;
   }
 
-  .heroSection {
-    width: 100%;
-    max-width: 100%;
-    min-height: auto;
-    padding: 16px;
-    border-radius: 18px;
-    box-shadow: 4px 4px 0 rgba(32, 32, 42, .12);
-  }
-
-  .heroLeft { gap: 12px; }
-  .pageHeader { max-width: 100%; padding-right: 76px; }
-  .heroSection .pageLabel { display: none; }
-  .heroSection h1 { font-size: 23px; line-height: 1.35; text-wrap: balance; text-shadow: 2px 2px 0 #ffd84d; }
-  .siteTitleSuffix { display: block; margin-top: 4px; font-size: 18px; }
-  .heroStatusBadge { top: 16px; right: 12px; }
-  .statusBadge { min-height: 28px; padding: 6px 8px; font-size: 10px; border-radius: 10px; }
-  .viewerHeader { max-width: 100%; grid-template-columns: 80px minmax(0, 1fr); gap: 10px; align-items: start; }
-  .profileSummary { grid-column: 1 / -1; padding: 0; }
-  .heroLoginName { font-size: 12px; }
-  .heroProfileSection { width: 80px; }
-  .profileSliderViewport { width: 80px; height: 80px; border-radius: 14px; box-shadow: 3px 3px 0 rgba(32, 32, 42, .12); }
-  .profileSliderAutoTrack { padding: 6px; gap: 8px; }
-  .profileSliderItem { width: 64px; height: 64px; flex-basis: 64px; }
-  .galleryImageWrapper { border-radius: 8px; }
-  .profileDescription { width: auto; max-width: 100%; padding: 8px 10px; font-size: 12px; line-height: 1.7; border-radius: 12px; overflow-wrap: anywhere; box-shadow: none; }
-
-  .twitch-viewer-layout { gap: 12px; }
-  .playerWrapper { border-width: 2px; border-radius: 14px; box-shadow: 4px 4px 0 rgba(32, 32, 42, .12); scroll-margin-top: 12px; }
-  /* Leave room for Twitch's title and controls on narrow screens. */
-  .playerWrapper, .highlightPlayerShell { min-width: 0; min-height: 306px; }
-  .playerWrapper iframe, .highlightPlayerShell iframe {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-  }
-  .playerActions { padding: 0 0 4px; gap: 10px; }
-  .subscribeButton, .liveWatchButton { width: auto; flex: 1; min-height: 44px; padding: 8px; font-size: 13px; }
-
-  .chatPanel { min-width: 0; }
-  .mobileChatToggle {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    width: 100%;
-    min-height: 48px;
-    padding: 10px 14px;
-    border: 2px solid var(--border);
-    border-radius: 12px;
-    background: #fff;
-    color: #20202a;
-    font: inherit;
-    font-size: 14px;
-    font-weight: 700;
-    cursor: pointer;
-  }
-  .mobileChatToggle > span:last-child { font-size: 12px; color: var(--muted); }
-  .chatPanel:not(.isChatOpen) .chatWrapper { display: none; }
-  .chatPanel.isChatOpen .chatWrapper { margin-top: 8px; }
-  .chatWrapper { border-radius: 14px; box-shadow: none; }
-  .chatWrapper, .chatWrapper iframe { height: 380px; height: min(60svh, 460px); min-height: 280px; }
-
-  .tabContainer { border-radius: 16px; box-shadow: 4px 4px 0 rgba(32, 32, 42, .12); }
-  .tabList { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; padding: 8px; align-items: stretch; }
-  .tabButton { min-width: 0; min-height: 44px; padding: 8px 2px; border: 2px solid var(--border); border-radius: 10px; font-size: 12px; white-space: normal; }
-  .tabButton.active { transform: none; }
-  .tabButton.active::after { left: 12px; right: 12px; bottom: 4px; height: 2px; }
-  .tabPanel { min-height: 0; padding: 14px 12px; }
-  .panelTopBar { flex-direction: column; align-items: stretch; gap: 12px; }
-  .panelTitle { font-size: 18px; }
-  .sortControl { justify-items: stretch; }
-  .sortControlButtons { width: 100%; }
-  .sortButton { flex: 1; min-height: 44px; }
-  .archiveGrid, .clipGrid { grid-template-columns: minmax(0, 1fr); gap: 20px; }
-  .clipInfo { padding: 12px; gap: 6px; }
-  .clipTitle { font-size: 14px; overflow-wrap: anywhere; }
-  .clipMeta { font-size: 12px; }
-  .archiveActions { gap: 8px; }
-  .archiveWatchLink { flex: 1; }
-  .archiveHighlightLink { flex: 2; }
-  .playingBadge { width: 100%; min-height: 32px; }
-  .highlightExploreLink, .loadMoreButton, .gamePlayButton { min-height: 44px; font-size: 13px; }
-  .linkGrid, .gameGrid, .pcSpecGrid { grid-template-columns: minmax(0, 1fr); }
-  .linkCard, .gameCard, .pcSpecCard { min-width: 0; overflow-wrap: anywhere; }
-  .feedbackField input, .feedbackField textarea { font-size: 16px; }
-  .feedbackField input, .feedbackFormFooter button, .feedbackDeleteButton { min-height: 44px; }
-  .feedbackPostHeader { flex-wrap: wrap; gap: 8px; }
+  .highlightPlayerShell { min-width: 0; min-height: 306px; }
+  .highlightPlayerShell iframe { position: absolute; inset: 0; width: 100%; height: 100%; }
 
   .highlightHeader { padding: 16px; border-radius: 18px; }
   .highlightHeader h1 { font-size: 24px; line-height: 1.4; overflow-wrap: anywhere; text-shadow: 2px 2px 0 #ffd84d; }
@@ -198,4 +110,363 @@
   .watchMomentButton, .shareMomentButton { min-height: 44px; font-size: 13px; }
   .watchMomentButton { width: 100%; }
   .shareMomentButton { width: auto; min-width: 72px; }
+}
+
+@media (max-width: 1079px) {
+  .heroSection {
+    width: 100%;
+    max-width: 100%;
+    min-height: auto;
+    padding: 16px;
+    border-radius: 18px;
+    box-shadow: 4px 4px 0 rgba(32, 32, 42, .12);
+  }
+
+  .heroLeft { gap: 12px; }
+  .pageHeader { max-width: 100%; padding-right: 76px; }
+  .heroSection .pageLabel { display: none; }
+  .heroSection h1 { font-size: 23px; line-height: 1.35; text-wrap: balance; text-shadow: 2px 2px 0 #ffd84d; }
+  .siteTitleSuffix { display: block; margin-top: 4px; font-size: 18px; }
+  .heroStatusBadge { top: 16px; right: 12px; }
+  .statusBadge { min-height: 28px; padding: 6px 8px; font-size: 10px; border-radius: 10px; }
+  .viewerHeader { max-width: 100%; grid-template-columns: 80px minmax(0, 1fr); gap: 10px; align-items: start; }
+  .profileSummary { grid-column: 1 / -1; padding: 0; }
+  .heroLoginName { font-size: 12px; }
+  .heroProfileSection { width: 80px; }
+  .profileSliderViewport { width: 80px; height: 80px; border-radius: 14px; box-shadow: 3px 3px 0 rgba(32, 32, 42, .12); }
+  .profileSliderAutoTrack { padding: 6px; gap: 8px; }
+  .profileSliderItem { width: 64px; height: 64px; flex-basis: 64px; }
+  .galleryImageWrapper { border-radius: 8px; }
+  .profileDescription { width: auto; max-width: 100%; padding: 8px 10px; font-size: 12px; line-height: 1.7; border-radius: 12px; overflow-wrap: anywhere; box-shadow: none; }
+
+  .subscribeButton, .liveWatchButton { width: auto; flex: 1; min-height: 44px; padding: 8px; font-size: 13px; }
+
+  .tabContainer { border: 0; border-radius: 0; box-shadow: none; }
+  .tabList { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; padding: 8px; align-items: stretch; background: #f6f3e8; }
+  .tabButton { min-width: 0; min-height: 44px; padding: 8px 2px; border: 2px solid var(--border); border-radius: 10px; font-size: .8125rem; white-space: normal; }
+  .tabButton.active { transform: none; }
+  .tabButton.active::after { left: 12px; right: 12px; bottom: 4px; height: 2px; }
+  .tabPanel { min-height: 0; padding: 14px 12px; }
+  .watchMenu .panelTopBar { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 12px; }
+  .panelTitle { font-size: 18px; }
+  .sortControl { justify-items: stretch; }
+  .sortControlButtons { width: 100%; min-width: 140px; }
+  .sortButton { flex: 1; min-height: 44px; padding: 0 10px; }
+  .archiveGrid, .clipGrid { gap: 20px; }
+  .clipTitle { overflow-wrap: anywhere; }
+  .archiveActions { gap: 8px; }
+  .archiveWatchLink { flex: 1; }
+  .archiveHighlightLink { flex: 2; }
+  .playingBadge { width: auto; min-height: 32px; border: 0; box-shadow: none; background: none; }
+  .highlightExploreLink, .loadMoreButton, .gamePlayButton { min-height: 44px; font-size: 13px; }
+  .linkCard, .gameCard, .pcSpecCard { min-width: 0; overflow-wrap: anywhere; }
+  .feedbackField input, .feedbackField textarea { font-size: max(1rem, 16px); }
+  .feedbackField input, .feedbackFormFooter button, .feedbackDeleteButton { min-height: 44px; }
+  .feedbackPostHeader { flex-wrap: wrap; gap: 8px; }
+}
+
+/* The home viewer keeps a single player and chat document in both layouts. */
+.watchGrid, .watchInfo, .watchMenu { display: contents; }
+.watchBar, .channelDetails { display: none; }
+.playerPending { display: grid; height: 100%; place-items: center; margin: 0; color: #eee; }
+.watchPage .playerWrapper { min-height: 306px; }
+.watchPage .playerWrapper:focus { outline-offset: -3px; }
+.watchPage .statusBanner { color: #812039; background: #fff1f2; }
+.watchPage .statusBanner button {
+  min-height: 44px;
+  padding: 0 12px;
+  text-decoration: underline;
+  font-weight: bold;
+  cursor: pointer;
+}
+
+@media (max-width: 1079px) {
+  html:has(.watchPage), body:has(.watchPage) {
+    overflow: hidden;
+    scrollbar-gutter: auto;
+    background: var(--foreground);
+  }
+
+  .watchPage {
+    position: fixed;
+    inset: var(--watch-top, 0px) 0 auto;
+    height: 100vh;
+    height: var(--watch-height, 100dvh);
+    padding: env(safe-area-inset-top) env(safe-area-inset-right)
+             env(safe-area-inset-bottom) env(safe-area-inset-left);
+    display: block;
+    overflow: auto;
+    overscroll-behavior: contain;
+    container: watch / size;
+    background: #09090b;
+  }
+
+  .watchPage .twitch-viewer-layout { display: contents; }
+  .watchPage .playerActions, .watchBar .expandPlayer { display: none; }
+  .watchGrid {
+    display: grid;
+    height: 100%;
+    grid-template:
+      "player" auto
+      "bar" auto
+      "panel" minmax(200px, 1fr)
+      / minmax(0, 1fr);
+  }
+
+  .watchPage .playerWrapper {
+    min-height: 300px;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    aspect-ratio: 16 / 9;
+  }
+  .watchPage .playerWrapper iframe { position: absolute; inset: 0; }
+  .watchPage .playerWrapper[data-narrow="true"] { min-height: 0; aspect-ratio: auto; }
+  .rotatePrompt {
+    display: grid;
+    place-items: center;
+    gap: 14px;
+    padding: 22px 12px;
+    background: #20202a;
+    color: white;
+    text-align: center;
+  }
+  .rotatePrompt p, .rotatePrompt a {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 10px;
+    font-weight: 900;
+  }
+  .rotatePrompt strong {
+    font-size: 1.0625rem;
+    display: -webkit-box;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+  .rotatePrompt p { margin: 8px 0 0; color: #dedee7; font-size: .8125rem; font-weight: 500; gap: 6px; }
+  .rotatePrompt svg { flex-shrink: 0; }
+  .rotatePrompt a {
+    padding-inline: 20px;
+    min-height: 44px;
+    border-radius: 12px;
+    background: var(--accent-yellow);
+    color: var(--foreground);
+  }
+
+  .watchBar {
+    grid-area: bar;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    padding: 5px 8px;
+    border-bottom: 2px solid var(--border);
+    background: #fffdf5;
+  }
+  .watchBar button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+    gap: 5px;
+    border-radius: 10px;
+    border: 2px solid transparent;
+    padding: 0 8px;
+    font-size: .875rem;
+    font-weight: 800;
+    line-height: 1.25;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+  .watchBar .channelButton {
+    flex: 1;
+    min-width: 0;
+    padding: 0;
+    justify-content: flex-start;
+    text-align: left;
+  }
+  .channelButton img { width: 40px; height: 40px; }
+  .channelSummary { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 2px; }
+  .channelSummary strong {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 1rem;
+    font-weight: 900;
+    text-shadow: 1px 2px var(--accent-yellow);
+    white-space: nowrap;
+  }
+  .channelSummary svg { display: inline; vertical-align: middle; }
+  .channelSummary span {
+    font-size: .75rem;
+    font-weight: 600;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .channelSummary b { margin-right: 5px; }
+  .channelSummary .onAir { color: #bd1640; }
+  .onAir::before {
+    content: "";
+    display: inline-block;
+    width: .55em;
+    height: .55em;
+    background: #e62a53;
+    border-radius: 50%;
+    margin-right: 3px;
+    vertical-align: .1em;
+  }
+  .channelButton[aria-expanded="true"] strong svg { transform: rotate(180deg); }
+  .watchBar .backToLive { background: #bd1640; color: white; font-size: .8125rem; }
+  .watchBar .paneButton svg { width: 18px; height: 18px; }
+  .paneButton[aria-pressed="true"] {
+    border-color: var(--border);
+    background: var(--accent-yellow);
+    box-shadow: 2px 2px var(--border);
+  }
+  .watchPage :is(a, button):focus-visible { outline: 3px solid #6430ba; outline-offset: 0; }
+
+  .watchMenu, .watchInfo, .watchPage .chatPanel {
+    grid-area: panel;
+    display: block;
+    min-width: 0;
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    background: var(--panel-strong);
+  }
+  .watchPage:not([data-pane="chat"]) .chatPanel,
+  .watchPage:not([data-pane="menu"]) .watchMenu,
+  .watchPage:not([data-pane="info"]) .watchInfo { display: none; }
+
+  .watchPage .chatPanel { overflow: hidden; }
+  .watchPage .chatWrapper, .watchPage .chatWrapper iframe {
+    display: block;
+    height: 100%;
+    min-height: 0;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  .watchInfo { padding: 12px; overflow-wrap: anywhere; container: profile / inline-size; }
+  .watchInfo:focus-visible { outline: 3px solid #6430ba; outline-offset: -3px; }
+  .watchInfo .statusBadge { animation: none; }
+  .watchInfo .statusBanner { margin-top: 12px; box-shadow: none; }
+  .channelDetails { display: grid; gap: 6px; padding: 20px 4px; }
+  .channelDetails p { margin: 0; color: var(--muted); font-size: .875rem; line-height: 1.6; }
+  .channelDetails h2 { margin: 0; font-size: 1.125rem; font-weight: 900; }
+  .channelDetails > :is(a, button) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 46px;
+    border-bottom: 1px solid #dedbd1;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .channelActions { display: flex; gap: 10px; margin: 10px 0; flex-wrap: wrap; }
+  .channelActions > * { min-width: 100px; }
+  .watchMenu { container: menu / inline-size; }
+  .watchMenu :is(.archiveGrid, .clipGrid, .linkGrid, .gameGrid, .pcSpecGrid, .qrGrid) {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 285px), 1fr));
+    align-items: start;
+  }
+  .watchMenu .linkCard { padding: 12px; gap: 8px; }
+  .watchMenu :is(.archiveCard, .clipCard) {
+    display: grid;
+    grid-template-columns: 36% minmax(0, 1fr);
+    align-items: center;
+    gap: 10px;
+    padding: 10px;
+    border: 1px solid #d9d6cc;
+    border-radius: 12px;
+    box-shadow: none;
+  }
+  .watchMenu .clipThumbnail { border-radius: 7px; }
+  .watchMenu .clipInfo { padding: 0; gap: 2px; }
+  .watchMenu .clipTitle { font-size: .9375rem; font-weight: 800; line-height: 1.4; }
+  .watchMenu .archiveTitleLink { min-height: 44px; }
+  .watchMenu .clipMeta { font-size: .8125rem; line-height: 1.4; }
+  .watchMenu .clipMeta, .watchMenu .feedbackPostHeader { overflow-wrap: anywhere; }
+  .watchMenu .archiveActions > * { padding-inline: 6px; transform: none; }
+  .watchMenu .tabPanel, .watchInfo { padding-bottom: 28px; }
+  .watchPage[data-keyboard] { padding-bottom: 0; }
+  .watchPage[data-keyboard] .playerWrapper { aspect-ratio: auto; }
+  .watchPage[data-keyboard] .rotatePrompt { display: none; }
+  .watchPage[data-keyboard] .watchBar { display: none; }
+}
+
+@container profile (width < 290px) {
+  .watchInfo .heroSection { padding: 12px; }
+  .watchInfo .heroStatusBadge { display: none; }
+  .watchInfo .pageHeader { padding: 0; }
+  .watchInfo .viewerHeader { grid-template-columns: minmax(0, 1fr); }
+  .watchInfo .profileSummary { padding: 0; }
+}
+@container menu (width < 320px) {
+  .watchMenu .tabButton { font-size: .75rem; }
+  .watchMenu .archiveCard { grid-template-columns: minmax(0, 1fr); }
+  .watchMenu .playingBadge { width: 100%; }
+}
+
+/* Count the usable width after safe areas, including in split-screen mode. */
+@container watch (width < 400px) {
+  .watchPage .playerWrapper { min-height: 0; aspect-ratio: auto; }
+  .playerPending { height: 166px; }
+}
+@container watch (width < 25rem) {
+  .watchBar .paneButton { flex-direction: column; gap: 2px; padding-inline: 7px; font-size: .75rem; }
+  .watchBar .backToLive { padding-inline: 5px; }
+}
+@container watch (width < 520px) {
+  .watchBar:has(.backToLive) .paneButton { flex-direction: column; gap: 2px; font-size: .75rem; }
+}
+@container watch (width < 23rem) {
+  .watchBar:has(.backToLive) .channelButton img { display: none; }
+  .watchBar:has(.backToLive) .channelSummary strong { font-size: .875rem; }
+}
+
+@media (orientation: landscape) {
+  @container watch (min-width: 650px) {
+    .watchGrid {
+      grid-template:
+        "player panel" minmax(300px, 1fr)
+        "bar    panel" auto
+        / minmax(400px, 1fr) clamp(250px, 34%, 360px);
+    }
+    .watchPage .playerWrapper { aspect-ratio: auto; }
+    .watchBar .expandPlayer { display: flex; }
+    .watchBar .paneButton { flex-direction: column; gap: 2px; font-size: .75rem; }
+    .watchPage[data-expanded="true"] .watchGrid {
+      grid-template: "player bar" minmax(300px, 1fr) / minmax(0, 1fr) 52px;
+    }
+    .watchPage[data-expanded="true"] :is(.chatPanel, .watchMenu, .watchInfo),
+    .watchPage[data-expanded="true"] .watchBar button:not(.expandPlayer) { display: none; }
+    .watchPage[data-expanded="true"] .watchBar {
+      padding: 4px;
+      border: 0;
+      background: var(--foreground);
+      color: white;
+    }
+  }
+  @container watch (min-width: 650px) and (height < 356px) {
+    .watchGrid {
+      grid-template-areas: "player bar" "player panel";
+      grid-template-rows: auto minmax(0, 1fr);
+      min-height: 300px;
+    }
+    .watchBar { padding-inline: 4px; }
+    .watchBar .paneButton { padding-inline: 0; }
+    .watchBar .channelSummary strong, .watchBar:has(.backToLive) .channelSummary { display: none; }
+    .watchBar .channelButton { min-width: 44px; }
+    .watchBar:has(.backToLive) .channelButton img { display: block; }
+    .watchBar .backToLive { padding-inline: 2px; font-size: .75rem; }
+  }
 }

@@ -1,4 +1,4 @@
-type PlayerType = 'vod' | 'clip';
+type PlayerType = 'live' | 'vod' | 'clip';
 
 type Props = {
   type: PlayerType;
@@ -33,6 +33,11 @@ export function buildTwitchPlayerSrc({
     autoplay: String(autoplay),
     muted: String(muted),
   });
+
+  if (type === 'live') {
+    params.set('channel', id);
+    return `https://player.twitch.tv/?${params.toString()}`;
+  }
 
   if (type === 'vod') {
     params.set('video', `v${id}`);
@@ -75,7 +80,7 @@ export default function TwitchPlayerFrame({
       title={title}
       width="100%"
       height="100%"
-      allow="autoplay; fullscreen"
+      allow="autoplay"
       allowFullScreen
       frameBorder="0"
       scrolling="no"
