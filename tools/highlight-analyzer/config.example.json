@@ -1,10 +1,4 @@
 {
-  "chat_roi": {
-    "x": 0.72,
-    "y": 0.10,
-    "width": 0.26,
-    "height": 0.80
-  },
   "sample_interval_seconds": 1.0,
   "baseline_window_seconds": 30.0,
   "merge_window_seconds": 30.0,
@@ -15,9 +9,8 @@
     "audio_level": 0.15
   },
   "enhanced_highlight_weights": {
-    "chat_json": 0.45,
+    "chat_json": 0.60,
     "audio_spike": 0.30,
-    "chat_motion": 0.15,
     "audio_level": 0.10
   },
   "event_highlight_weights": {

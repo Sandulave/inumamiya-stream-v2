@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
-from pathlib import Path
 import json
-
+from dataclasses import dataclass, field
+from pathlib import Path
 
 DEFAULT_WEIGHTS = {
     "chat": 0.50,
@@ -12,9 +11,8 @@ DEFAULT_WEIGHTS = {
 }
 
 DEFAULT_ENHANCED_WEIGHTS = {
-    "chat_json": 0.45,
+    "chat_json": 0.60,
     "audio_spike": 0.30,
-    "chat_motion": 0.15,
     "audio_level": 0.10,
 }
 
@@ -25,36 +23,8 @@ DEFAULT_EVENT_WEIGHTS = {
 }
 
 
-@dataclass(frozen=True)
-class Roi:
-    x: float
-    y: float
-    width: float
-    height: float
-
-    def validate(self) -> None:
-        values = [self.x, self.y, self.width, self.height]
-        if any(v < 0.0 or v > 1.0 for v in values):
-            raise ValueError("ROIは0.0〜1.0の比率で指定してください。")
-        if self.width <= 0.0 or self.height <= 0.0:
-            raise ValueError("ROIのwidth/heightは0より大きい必要があります。")
-        if self.x + self.width > 1.0 or self.y + self.height > 1.0:
-            raise ValueError("ROIが動画範囲外です。config.jsonのchat_roiを確認してください。")
-
-    def to_pixels(self, frame_width: int, frame_height: int) -> tuple[int, int, int, int]:
-        self.validate()
-        x = int(round(self.x * frame_width))
-        y = int(round(self.y * frame_height))
-        width = int(round(self.width * frame_width))
-        height = int(round(self.height * frame_height))
-        if width <= 0 or height <= 0:
-            raise ValueError("ROIが小さすぎます。")
-        return x, y, width, height
-
-
 @dataclass
 class AnalyzerConfig:
-    chat_roi: Roi | None = None
     sample_interval_seconds: float = 1.0
     baseline_window_seconds: float = 30.0
     merge_window_seconds: float = 30.0
@@ -72,23 +42,23 @@ class AnalyzerConfig:
     min_chat_candidate_score: float = 1.0
 
     @classmethod
-    def load(cls, path: Path) -> "AnalyzerConfig":
+    def load(cls, path: Path) -> AnalyzerConfig:
         if not path.exists():
             return cls()
-        with path.open("r", encoding="utf-8") as f:
+        with path.open("r", encoding="utf-8-sig") as f:
             raw = json.load(f)
-        roi = raw.get("chat_roi")
+        if not isinstance(raw, dict):
+            raise TypeError("設定のルートはJSONオブジェクトが必要です。")
+        # Older files may contain a chat_roi. Its coordinates do not apply to audio.
+        enhanced = {**DEFAULT_ENHANCED_WEIGHTS, **raw.get("enhanced_highlight_weights", {})}
+        enhanced["chat_json"] += enhanced.pop("chat_motion", 0.0)
         return cls(
-            chat_roi=Roi(**roi) if roi else None,
             sample_interval_seconds=float(raw.get("sample_interval_seconds", 1.0)),
             baseline_window_seconds=float(raw.get("baseline_window_seconds", 30.0)),
             merge_window_seconds=float(raw.get("merge_window_seconds", 30.0)),
             top_n=int(raw.get("top_n", 10)),
             highlight_weights={**DEFAULT_WEIGHTS, **raw.get("highlight_weights", {})},
-            enhanced_highlight_weights={
-                **DEFAULT_ENHANCED_WEIGHTS,
-                **raw.get("enhanced_highlight_weights", {}),
-            },
+            enhanced_highlight_weights=enhanced,
             event_highlight_weights={
                 **DEFAULT_EVENT_WEIGHTS,
                 **raw.get("event_highlight_weights", {}),
@@ -103,15 +73,8 @@ class AnalyzerConfig:
             min_chat_candidate_score=float(raw.get("min_chat_candidate_score", 1.0)),
         )
 
-    def save(self, path: Path) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        data = asdict(self)
-        with path.open("w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
-            f.write("\n")
 
-
-@dataclass
+@dataclass(slots=True)
 class SampleMetrics:
     timestamp_seconds: float
     timestamp: str

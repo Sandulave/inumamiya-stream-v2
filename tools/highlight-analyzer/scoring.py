@@ -1,9 +1,18 @@
 from __future__ import annotations
+
 from bisect import bisect_left, bisect_right, insort
 from collections import deque
-from statistics import median
+from itertools import pairwise
+from math import isnan
+from operator import attrgetter
 
-from models import EnhancedHighlightEvent, EventHighlightEvent, HighlightEvent, MomentCandidate, SampleMetrics
+from models import (
+    EnhancedHighlightEvent,
+    EventHighlightEvent,
+    HighlightEvent,
+    MomentCandidate,
+    SampleMetrics,
+)
 
 AUDIO_MIN_LOUDNESS_DBFS = -15.0
 
@@ -15,18 +24,21 @@ def clamp(value: float, low: float = 0.0, high: float = 100.0) -> float:
 def normalize_to_100(values: list[float]) -> list[float]:
     if not values:
         return []
-    finite = [float(value) for value in values if value == value]
+    finite = sorted(float(value) for value in values if not isnan(value))
     if not finite:
         return [0.0 for _ in values]
-    low = percentile(finite, 5)
-    high = percentile(finite, 95)
+    low = percentile_sorted(finite, 5)
+    high = percentile_sorted(finite, 95)
     if high <= low:
         return [0.0 for _ in values]
     return [clamp((float(v) - low) / (high - low) * 100.0) for v in values]
 
 
 def percentile(values: list[float], percent: float) -> float:
-    ordered = sorted(values)
+    return percentile_sorted(sorted(values), percent)
+
+
+def percentile_sorted(ordered: list[float], percent: float) -> float:
     if len(ordered) == 1:
         return ordered[0]
     position = (len(ordered) - 1) * percent / 100.0
@@ -34,6 +46,13 @@ def percentile(values: list[float], percent: float) -> float:
     upper = min(lower + 1, len(ordered) - 1)
     fraction = position - lower
     return ordered[lower] * (1.0 - fraction) + ordered[upper] * fraction
+
+
+def median_sorted(sorted_values: list[float]) -> float:
+    middle = len(sorted_values) // 2
+    if len(sorted_values) % 2:
+        return sorted_values[middle]
+    return (sorted_values[middle - 1] + sorted_values[middle]) / 2
 
 
 def normalize_against_max(value: float, max_value: float) -> float:
@@ -70,7 +89,7 @@ def compute_audio_scores(samples: list[SampleMetrics], baseline_window_seconds: 
             sample.audio_eligible_delta = 0.0
             sample.audio_spike_score = 0.0
         else:
-            baseline = median(sorted_baseline_values)
+            baseline = median_sorted(sorted_baseline_values)
             sample.audio_delta = sample.audio_db - baseline
             positive_delta = max(0.0, sample.audio_delta)
             sample.audio_eligible = (
@@ -90,7 +109,6 @@ def compute_highlight_scores(samples: list[SampleMetrics], weights: dict[str, fl
     spike_w = weights["audio_spike"] / total
     level_w = weights["audio_level"] / total
     for sample in samples:
-        sample.chat_motion_score = sample.chat_score
         sample.highlight_score = clamp(
             sample.chat_score * chat_w
             + sample.audio_spike_score * spike_w
@@ -99,19 +117,16 @@ def compute_highlight_scores(samples: list[SampleMetrics], weights: dict[str, fl
 
 
 def compute_enhanced_highlight_scores(samples: list[SampleMetrics], weights: dict[str, float]) -> None:
-    total = weights["chat_json"] + weights["audio_spike"] + weights["chat_motion"] + weights["audio_level"]
+    total = weights["chat_json"] + weights["audio_spike"] + weights["audio_level"]
     chat_json_w = weights["chat_json"] / total
     spike_w = weights["audio_spike"] / total
-    motion_w = weights["chat_motion"] / total
     level_w = weights["audio_level"] / total
     for sample in samples:
         sample.enhanced_highlight_score = clamp(
             sample.chat_json_score * chat_json_w
             + sample.audio_spike_score * spike_w
-            + sample.chat_motion_score * motion_w
             + sample.audio_level_score * level_w
         )
-        sample.possible_scene_change = sample.chat_motion_score >= 85.0 and sample.chat_json_score <= 20.0
 
 
 def merge_peaks(
@@ -205,7 +220,7 @@ def compute_event_highlight_scores(
     timestamps = [sample.timestamp_seconds for sample in samples]
     chronological_timestamps = all(
         previous <= current
-        for previous, current in zip(timestamps, timestamps[1:])
+        for previous, current in pairwise(timestamps)
     )
     for sample in samples:
         chat_peak = find_event_chat_peak(
@@ -342,30 +357,18 @@ def compute_raw_score_statistics(samples: list[SampleMetrics]) -> dict[str, dict
 
 
 def score_statistics(values: list[float]) -> dict[str, float]:
-    finite = [float(value) for value in values if value == value]
-    if not finite:
-        return {"p50": 0.0, "p70": 0.0, "p85": 0.0, "p95": 0.0, "max": 0.0}
-    return {
-        "p50": percentile(finite, 50),
-        "p70": percentile(finite, 70),
-        "p85": percentile(finite, 85),
-        "p95": percentile(finite, 95),
-        "max": max(finite),
-    }
+    return _distribution(values, (50, 70, 85, 95))
 
 
 def raw_score_statistics(values: list[float]) -> dict[str, float]:
-    finite = [float(value) for value in values if value == value]
-    if not finite:
-        return {"p50": 0.0, "p70": 0.0, "p85": 0.0, "p95": 0.0, "p99_5": 0.0, "max": 0.0}
-    return {
-        "p50": percentile(finite, 50),
-        "p70": percentile(finite, 70),
-        "p85": percentile(finite, 85),
-        "p95": percentile(finite, 95),
-        "p99_5": percentile(finite, 99.5),
-        "max": max(finite),
-    }
+    return _distribution(values, (50, 70, 85, 95, 99.5))
+
+
+def _distribution(values: list[float], percentiles: tuple[float, ...]) -> dict[str, float]:
+    ordered = sorted(float(value) for value in values if not isnan(value)) or [0.0]
+    result = {f"p{p}".replace(".", "_"): percentile_sorted(ordered, p) for p in percentiles}
+    result["max"] = ordered[-1]
+    return result
 
 
 def merge_moment_candidates(
@@ -389,10 +392,11 @@ def merge_moment_candidates(
         min_score=min_chat_score,
         max_count=max_chat_candidates,
     )
+    audio_ids = {id(sample) for sample in audio_candidates}
     candidates = audio_candidates + [
         sample
         for sample in chat_candidates
-        if sample not in audio_candidates
+        if id(sample) not in audio_ids
     ]
     candidates.sort(
         key=lambda sample: sample.timestamp_seconds,
@@ -432,7 +436,7 @@ def local_peak_candidates(
     peaks: list[SampleMetrics] = []
     for index, sample in enumerate(samples):
         score = score_getter(sample)
-        if score < min_score:
+        if score <= 0 or score < min_score:
             continue
         previous_score = score_getter(samples[index - 1]) if index > 0 else -1.0
         next_score = score_getter(samples[index + 1]) if index + 1 < len(samples) else -1.0
@@ -449,11 +453,11 @@ def moment_from_group(
 ) -> MomentCandidate:
     start = min(sample.timestamp_seconds for sample in group)
     end = max(sample.timestamp_seconds for sample in group)
-    window_samples = [
-        sample
-        for sample in samples
-        if start <= sample.timestamp_seconds <= end
-    ]
+    # The timeline is chronological. Only inspect the seconds inside this group.
+    timestamp = attrgetter("timestamp_seconds")
+    left = bisect_left(samples, start, key=timestamp)
+    right = bisect_right(samples, end, lo=left, key=timestamp)
+    window_samples = samples[left:right]
     audio_peak = max(window_samples, key=lambda sample: sample.audio_score)
     chat_peak = max(window_samples, key=lambda sample: sample.observation_chat_score)
     representative = max(
@@ -494,7 +498,7 @@ def moment_from_group(
 
 
 def format_event_timestamp(seconds: float) -> str:
-    total_seconds = int(round(seconds))
+    total_seconds = round(seconds)
     hours = total_seconds // 3600
     minutes = (total_seconds % 3600) // 60
     secs = total_seconds % 60

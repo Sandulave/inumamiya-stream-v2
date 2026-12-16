@@ -1,7 +1,11 @@
 import unittest
 
 from models import SampleMetrics
-from scoring import compute_observation_scores, merge_moment_candidates, normalize_against_max
+from scoring import (
+    compute_observation_scores,
+    merge_moment_candidates,
+    normalize_against_max,
+)
 
 
 class ScoreNormalizationTest(unittest.TestCase):

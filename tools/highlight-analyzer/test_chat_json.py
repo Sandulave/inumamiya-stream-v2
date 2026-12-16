@@ -2,12 +2,12 @@ import unittest
 from statistics import median
 
 from chat_json import (
-    ChatComment,
     LOCAL_BASELINE_WINDOW_SECONDS,
     LOW_ACTIVITY_COUNT_10S,
     LOW_ACTIVITY_COUNT_30S,
     STRONG_ACTIVITY_COUNT_10S,
     STRONG_ACTIVITY_COUNT_30S,
+    ChatComment,
     attach_chat_json_metrics,
     compute_activity_percentile_scores,
     compute_local_burst_scores,
@@ -79,7 +79,7 @@ class ChatJsonScoringTest(unittest.TestCase):
     def test_high_volume_stream_still_detects_extra_surge(self):
         samples = make_samples(180)
         comments: list[ChatComment] = []
-        for second in range(0, 120):
+        for second in range(120):
             comments.append(ChatComment(timestamp_seconds=float(second), body="busy"))
             comments.append(ChatComment(timestamp_seconds=float(second) + 0.4, body="busy"))
         for second in range(130, 140):

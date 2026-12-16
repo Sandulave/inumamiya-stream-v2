@@ -1,7 +1,11 @@
 import unittest
 
 from models import SampleMetrics
-from scoring import compute_observation_scores, compute_score_statistics, merge_moment_candidates
+from scoring import (
+    compute_observation_scores,
+    compute_score_statistics,
+    merge_moment_candidates,
+)
 
 
 class MomentCandidatesTest(unittest.TestCase):

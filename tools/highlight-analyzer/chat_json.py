@@ -1,14 +1,18 @@
 from __future__ import annotations
 
+import math
 from bisect import bisect_left, bisect_right, insort
+from codecs import BOM_UTF8
 from collections import deque
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
-import json
+from datetime import datetime
 from pathlib import Path
-from typing import Any
+
+import ijson
 
 from models import SampleMetrics
-from scoring import clamp, percentile
+from scoring import clamp, median_sorted, percentile_sorted
 
 
 class ChatJsonError(RuntimeError):
@@ -33,88 +37,161 @@ class ChatComment:
     user_name: str | None = None
 
 
-def load_twitch_downloader_comments(path: Path) -> list[ChatComment]:
-    if not path.exists():
-        raise ChatJsonError(f"Chat JSONが存在しません: {path}")
+OFFSET_FIELDS = {
+    "comments.item.content_offset_seconds",
+    "comments.item.contentOffsetSeconds",
+    "comments.item.offset_seconds",
+    "comments.item.offsetSeconds",
+}
+
+
+def _seconds(value: object) -> float:
     try:
-        with path.open("r", encoding="utf-8-sig") as f:
-            payload = json.load(f)
-    except json.JSONDecodeError as exc:
-        raise ChatJsonError(f"Chat JSONのparseに失敗しました: {path}") from exc
-
-    comments_raw = payload.get("comments") if isinstance(payload, dict) else None
-    if not isinstance(comments_raw, list):
-        raise ChatJsonError("TwitchDownloader想定形式ではありません。JSON直下に comments 配列が必要です。")
-
-    comments: list[ChatComment] = []
-    unreadable_timestamps = 0
-    for item in comments_raw:
-        if not isinstance(item, dict):
-            continue
-        timestamp = read_comment_timestamp(item)
-        if timestamp is None:
-            unreadable_timestamps += 1
-            continue
-        message = item.get("message") if isinstance(item.get("message"), dict) else {}
-        commenter = item.get("commenter") if isinstance(item.get("commenter"), dict) else {}
-        comments.append(
-            ChatComment(
-                timestamp_seconds=timestamp,
-                body=str(message.get("body") or ""),
-                user_name=read_user_name(commenter),
-            )
-        )
-
-    if unreadable_timestamps and not comments:
-        raise ChatJsonError("comment timestampが読めません。content_offset_seconds を含むChat JSONを指定してください。")
-    if not comments:
-        raise ChatJsonError("Chat JSON内のコメントが0件です。")
-    comments.sort(key=lambda comment: comment.timestamp_seconds)
-    return comments
+        if isinstance(value, bool):
+            raise TypeError
+        seconds = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ChatJsonError("チャットの時刻が不正です。") from exc
+    if not math.isfinite(seconds):
+        raise ChatJsonError("チャットの時刻が不正です。")
+    return seconds
 
 
-def read_comment_timestamp(item: dict[str, Any]) -> float | None:
-    for key in ("content_offset_seconds", "contentOffsetSeconds", "offset_seconds", "offsetSeconds"):
-        value = item.get(key)
-        if isinstance(value, (int, float)):
-            return float(value)
-        if isinstance(value, str):
+def iter_comment_times(path: Path, vod_id: str | None = None, expected_duration: float | None = None) -> Iterator[float]:
+    """Read offsets only. Exhaust the parser to detect a truncated JSON tail."""
+    metadata = {}
+    found = False
+    offset = None
+    identity = {}
+    tail_clock = None
+    try:
+        with path.open("rb") as stream:
+            if stream.peek(3).startswith(BOM_UTF8):
+                stream.read(3)
+            for prefix, event, value in ijson.parse(stream, use_float=True):
+                if prefix == "comments":
+                    if event == "start_array" and not found:
+                        found = True
+                    elif event != "end_array":
+                        raise ChatJsonError("Chat JSONのcomments配列が不正です。")
+                elif prefix == "comments.item":
+                    if event == "start_map":
+                        offset = None
+                        identity.clear()
+                    elif event == "end_map":
+                        if offset is None:
+                            raise ChatJsonError("コメントのcontent_offset_secondsがありません。")
+                        # For a delayed final post, require its own VOD
+                        # identity and an independent wall-clock timestamp.
+                        if expected_duration is not None and offset > expected_duration + 2:
+                            if (
+                                str(identity.get("comments.item.content_id")) != vod_id
+                                or identity.get("comments.item.content_type") != "video"
+                            ):
+                                raise ChatJsonError("終了後のコメントのVODを確認できません。")
+                            tail_clock = (offset, identity.get("comments.item.created_at"))
+                        yield offset
+                    elif event != "map_key":
+                        raise ChatJsonError("コメントの形式が不正です。")
+                elif prefix in OFFSET_FIELDS:
+                    # The feature extractor reads objects, the validator streams fields.
+                    # Ambiguous timestamps must never give the two different answers.
+                    if offset is not None:
+                        raise ChatJsonError("コメントの時刻が重複しています。")
+                    offset = _seconds(value)
+                elif expected_duration is not None and prefix in (
+                    "comments.item.content_id", "comments.item.content_type", "comments.item.created_at",
+                ):
+                    if prefix in identity:
+                        raise ChatJsonError("コメントのVOD情報が重複しています。")
+                    identity[prefix] = value
+                elif prefix in ("video.id", "video.start", "video.end", "video.length", "video.created_at"):
+                    if prefix in metadata:
+                        raise ChatJsonError("Chat JSONのVOD情報が重複しています。")
+                    metadata[prefix] = value
+    except (ijson.JSONError, OSError, UnicodeError, OverflowError) as exc:
+        raise ChatJsonError(f"Chat JSONを読み込めません: {path.name}") from exc
+
+    if not found:
+        raise ChatJsonError("JSON直下にcomments配列が必要です。")
+    if vod_id and "video.id" in metadata and str(metadata["video.id"]) != vod_id:
+        raise ChatJsonError("Chat JSONのVOD IDが異なります。")
+    # A local clip can use the entire VOD's chat. Enforce the full metadata
+    # contract only at the acquisition boundary, before promoting a download.
+    if expected_duration is not None:
+        if "video.id" not in metadata or _seconds(metadata.get("video.start")) != 0:
+            raise ChatJsonError("Chat JSONのVOD情報または開始時刻が不正です。")
+        for key in ("video.end", "video.length"):
+            duration = _seconds(metadata.get(key))
+            if duration <= 0 or abs(duration - expected_duration) > 1:
+                raise ChatJsonError("Chat JSONの取得範囲がアーカイブの長さと一致しません。")
+
+        if tail_clock is not None:
+            tail_offset, posted = tail_clock
             try:
-                return float(value)
-            except ValueError:
-                pass
-    return None
+                start = datetime.fromisoformat(str(metadata.get("video.created_at")))
+                end = datetime.fromisoformat(str(posted))
+                if not start.tzinfo or not end.tzinfo or abs((end - start).total_seconds() - tail_offset) > 2:
+                    raise ValueError
+            except (ValueError, OverflowError) as exc:
+                raise ChatJsonError("終了後のコメントの実時刻が一致しません。") from exc
 
 
-def read_user_name(commenter: dict[str, Any]) -> str | None:
-    for key in ("display_name", "displayName", "name", "login"):
-        value = commenter.get(key)
-        if isinstance(value, str) and value:
-            return value
-    return None
+def validate_chat_download(path: Path, vod_id: str, duration_seconds: float) -> int:
+    # The archive can stop before chat does. Keep at most one late
+    # post, only in the acquisition receipt. Longer tails need a nearby
+    # in-bounds post plus the VOD and clock checks above. Never clamp.
+    count = 0
+    latest = -1.0
+    late_tail = False
+    for offset in iter_comment_times(path, vod_id, duration_seconds):
+        late = offset > duration_seconds + 1
+        if (
+            late_tail or offset < 0 or offset > duration_seconds + 30
+            or (late and latest < 0)
+            or (offset > duration_seconds + 2 and latest < duration_seconds - 30)
+        ):
+            raise ChatJsonError("コメントがVODの時間範囲外です。")
+        late_tail = late
+        if offset < duration_seconds:
+            latest = max(latest, offset)
+        count += 1
+    return count
+
+
+def bucket_comment_times(
+    timestamps: Iterable[float],
+    size: int,
+    interval: float,
+    vod_offset: float,
+    duration: float,
+) -> list[int]:
+    counts = [0] * size
+    for timestamp in timestamps:
+        local = timestamp - vod_offset
+        if 0 <= local < duration:
+            # Avoid assigning e.g. 0.3 to bucket 2 at 0.1s resolution.
+            index = min(size - 1, int(local / interval + 1e-9))
+            counts[index] += 1
+    return counts
 
 
 def attach_chat_json_metrics(
     samples: list[SampleMetrics],
-    comments: list[ChatComment],
+    comments: Iterable[ChatComment],
     sample_interval_seconds: float,
     vod_offset_seconds: float = 0.0,
 ) -> None:
-    if not samples:
-        return
-
-    counts = [0 for _ in samples]
-    for comment in comments:
-        video_time = comment.timestamp_seconds - vod_offset_seconds
-        if video_time < 0:
-            continue
-        index = int(video_time // sample_interval_seconds)
-        if 0 <= index < len(counts):
-            counts[index] += 1
-
-    for sample, count in zip(samples, counts):
+    counts = bucket_comment_times(
+        (comment.timestamp_seconds for comment in comments), len(samples),
+        sample_interval_seconds, vod_offset_seconds, len(samples) * sample_interval_seconds,
+    )
+    for sample, count in zip(samples, counts, strict=True):
         sample.chat_message_count = count
+    compute_chat_metrics(samples)
 
+
+def compute_chat_metrics(samples: list[SampleMetrics]) -> None:
     counts_5s = rolling_counts(samples, 5.0)
     counts_10s = rolling_counts(samples, 10.0)
     counts_30s = rolling_counts(samples, 30.0)
@@ -132,6 +209,7 @@ def attach_chat_json_metrics(
     scores = compute_chat_json_scores(samples)
     for sample, score in zip(samples, scores):
         sample.chat_json_score = score
+        sample.chat_score = score  # Signal for the legacy ranking only.
 
 
 def rolling_count(samples: list[SampleMetrics], index: int, window_seconds: float) -> int:
@@ -177,11 +255,9 @@ def compute_chat_json_scores(
 
 
 def compute_activity_percentile_scores(samples: list[SampleMetrics]) -> list[float]:
-    count_10s_values = [float(sample.chat_message_count_10s) for sample in samples]
-    count_30s_values = [float(sample.chat_message_count_30s) for sample in samples]
-    sorted_count_10s_values = sorted(count_10s_values)
-    sorted_count_30s_values = sorted(count_30s_values)
-    p90_30s = percentile(count_30s_values, 90) if count_30s_values else 0.0
+    sorted_count_10s_values = sorted(sample.chat_message_count_10s for sample in samples)
+    sorted_count_30s_values = sorted(sample.chat_message_count_30s for sample in samples)
+    p90_30s = percentile_sorted(sorted_count_30s_values, 90) if samples else 0.0
     dynamic_strong_30s = max(STRONG_ACTIVITY_COUNT_30S, p90_30s)
 
     scores: list[float] = []
@@ -258,13 +334,6 @@ def percentile_rank_sorted(sorted_values: list[float], value: float) -> float:
     below = bisect_left(sorted_values, value)
     equal = bisect_right(sorted_values, value) - below
     return (below + equal * 0.5) / len(sorted_values) * 100.0
-
-
-def median_sorted(sorted_values: list[float]) -> float:
-    middle = len(sorted_values) // 2
-    if len(sorted_values) % 2:
-        return sorted_values[middle]
-    return (sorted_values[middle - 1] + sorted_values[middle]) / 2
 
 
 def soft_activity_gate(value: float, low: float, strong: float) -> float:

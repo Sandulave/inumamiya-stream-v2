@@ -3,7 +3,6 @@ import unittest
 from models import SampleMetrics
 from scoring import clamp, compute_event_highlight_scores, merge_event_peaks
 
-
 EVENT_WEIGHTS = {
     "event_chat": 0.60,
     "audio_spike": 0.35,
