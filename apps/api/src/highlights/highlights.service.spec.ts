@@ -207,7 +207,7 @@ describe('HighlightsService', () => {
 
   it('rejects invalid query values', () => {
     expect(() => service.parseSort('overall')).toThrow(
-      'sort must be timestamp, audio, chat, or clips',
+      'sort must be recommended, timestamp, audio, chat, or clips',
     );
     expect(() => service.parseStars('6', 'minAudioStars')).toThrow(
       'minAudioStars must be an integer from 0 to 5',
@@ -218,7 +218,9 @@ describe('HighlightsService', () => {
   });
 
   it('adds thumbnailUrl only for existing moment thumbnails', async () => {
-    storageServiceMock.listThumbnailTimestamps.mockResolvedValue(new Set([120]));
+    storageServiceMock.listThumbnailTimestamps.mockResolvedValue(
+      new Set([120]),
+    );
 
     const result = await service.getVodMoments('2845096588', {
       sort: 'timestamp',
@@ -234,13 +236,59 @@ describe('HighlightsService', () => {
     expect(result.moments[1].thumbnailUrl).toBeNull();
   });
 
+  it('avoids a storage list with a published timestamp set and falls back for invalid entries', async () => {
+    analysisLoaderMock.findByVodId.mockResolvedValueOnce({
+      ...createAnalysis(),
+      thumbnailSeconds: [120, 360],
+    });
+    const result = await service.getVodMoments('2845096588', {
+      sort: 'timestamp',
+    });
+    expect(storageServiceMock.listThumbnailTimestamps).not.toHaveBeenCalled();
+    expect(result.moments.map((m) => !!m.thumbnailUrl)).toEqual([
+      true,
+      false,
+      true,
+    ]);
+    for (const bad of [
+      'invalid',
+      [119],
+      [120, -20],
+      ['240'],
+      [Number.NaN],
+      Array(101).fill(120),
+    ]) {
+      analysisLoaderMock.findByVodId.mockResolvedValueOnce({
+        ...createAnalysis(),
+        thumbnailSeconds: bad,
+      });
+      const fallback = await service.getVodMoments('2845096588', {
+        sort: 'timestamp',
+      });
+      expect(fallback.moments.every((m) => !m.thumbnailUrl)).toBe(true);
+    }
+    expect(storageServiceMock.listThumbnailTimestamps).toHaveBeenCalledTimes(6);
+  });
+  it('returns all moments if listing optional thumbnails fails', async () => {
+    storageServiceMock.listThumbnailTimestamps.mockRejectedValueOnce(
+      new Error('unavailable'),
+    );
+    const result = await service.getVodMoments('2845096588', {
+      sort: 'timestamp',
+    });
+    expect(result.momentCount).toBe(3);
+    expect(result.moments.every((moment) => moment.thumbnailUrl === null)).toBe(
+      true,
+    );
+  });
+
   it('returns thumbnail bytes for the thumbnail endpoint', async () => {
     const data = Buffer.from('webp');
     storageServiceMock.getThumbnail.mockResolvedValue(data);
 
-    await expect(
-      service.getVodThumbnail('2845096588', '120'),
-    ).resolves.toBe(data);
+    await expect(service.getVodThumbnail('2845096588', '120')).resolves.toBe(
+      data,
+    );
     expect(storageServiceMock.getThumbnail).toHaveBeenCalledWith(
       '2845096588',
       120,

@@ -12,7 +12,53 @@ export type RawScoreStatistics = {
   [key: string]: NumericStatistics | undefined;
 };
 
+export const momentCategories = [
+  'laugh',
+  'surprise',
+  'excitement',
+  'interaction',
+  'voice',
+  'talk',
+  'other',
+] as const;
+export type MomentCategory = (typeof momentCategories)[number];
+export type MomentEvidence = {
+  source: 'audio' | 'chat' | 'chapter' | 'transcript' | 'chatTopic';
+  seconds: number;
+};
+// The symbol cannot be supplied via an old/public JSON file. Presentation
+// is computed after validation, never embedded in a published snapshot.
+export const STORY = Symbol('scene story');
+export type SceneStory = {
+  version: string;
+  kind: 'exchange' | 'speech' | 'chat' | 'reaction' | 'sound';
+  reason: string;
+  evidence: { source: 'speech' | 'chat'; seconds: number; label?: string }[];
+  titleEdited?: true;
+  descriptionEdited?: true;
+};
 export type MomentCandidate = {
+  [STORY]?: SceneStory;
+  title?: string | null;
+  description?: string | null;
+  category?: MomentCategory;
+  categories?: MomentCategory[];
+  reasons?: string[];
+  evidence?: 'multiple' | 'single' | 'tentative';
+  evidenceTimes?: MomentEvidence[];
+  wording?: 'signals' | 'transcript' | 'editor';
+  origin?: 'conversation' | 'acoustic';
+  topic?: string;
+  importance?: number;
+  rankScore?: number;
+  participantCount?: number;
+  reactorCount?: number;
+  reactionScore?: number;
+  contentScore?: number | null;
+  startSeconds?: number;
+  causeSeconds?: number;
+  recognitionAnchorSeconds?: number;
+  endSeconds?: number;
   timestampSeconds: number;
   timestamp: string;
   playbackStartSeconds?: number;
@@ -48,7 +94,7 @@ export type VisualizationTimelinePoint = {
 export type VisualizationTimeline = {
   durationSeconds: number;
   maxPoints: number;
-  source: 'timeline.csv';
+  source: 'timeline.csv' | 'samples';
   points: VisualizationTimelinePoint[];
 };
 
@@ -65,6 +111,7 @@ export type HighlightChapter = {
 };
 
 export type HighlightAnalysis = {
+  thumbnailSeconds?: number[];
   source?: string;
   durationSeconds?: number;
   sampleIntervalSeconds?: number;

@@ -13,8 +13,10 @@ describe('HighlightsController', () => {
       parseSort: jest.fn(),
       parseStars: jest.fn(),
       parseHasClips: jest.fn(),
-    } as unknown as HighlightsService;
-    const controller = new HighlightsController(highlightsService);
+    };
+    const controller = new HighlightsController(
+      highlightsService as unknown as HighlightsService,
+    );
     const response = {
       setHeader: jest.fn(),
     };
@@ -26,10 +28,13 @@ describe('HighlightsController', () => {
     );
 
     expect(result).toBeInstanceOf(StreamableFile);
-    expect(response.setHeader).toHaveBeenCalledWith('Content-Type', 'image/webp');
+    expect(response.setHeader).toHaveBeenCalledWith(
+      'Content-Type',
+      'image/webp',
+    );
     expect(response.setHeader).toHaveBeenCalledWith(
       'Cache-Control',
-      'public, max-age=86400',
+      'private, max-age=60, must-revalidate',
     );
     expect(highlightsService.getVodThumbnail).toHaveBeenCalledWith(
       '2845096588',
@@ -52,8 +57,10 @@ describe('HighlightsController', () => {
     };
     const highlightsService = {
       getVodChapters: jest.fn().mockResolvedValue(chapters),
-    } as unknown as HighlightsService;
-    const controller = new HighlightsController(highlightsService);
+    };
+    const controller = new HighlightsController(
+      highlightsService as unknown as HighlightsService,
+    );
 
     await expect(controller.getVodChapters('2845096588')).resolves.toBe(
       chapters,

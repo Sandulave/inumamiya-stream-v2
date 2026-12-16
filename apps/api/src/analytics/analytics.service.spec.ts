@@ -1,4 +1,5 @@
 import { ConfigService } from '@nestjs/config';
+import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -44,6 +45,36 @@ describe('AnalyticsService', () => {
     const disabled = new AnalyticsService(new ConfigService());
     expect(() => disabled.assertAccess('Bearer ')).toThrow('not configured');
     expect(() => disabled.authenticate({ password })).toThrow('not configured');
+  });
+
+  it('rejects an unrelated database at login without changing tables or journal mode', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'qa-auth-scope-'));
+    const path = join(root, 'other.sqlite');
+    const other = new DatabaseSync(path);
+    const misconfigured = new AnalyticsService(
+      new ConfigService({
+        ANALYTICS_ADMIN_PASSWORD: password,
+        ANALYTICS_DB_PATH: path,
+      }),
+    );
+    try {
+      other.exec('CREATE TABLE other_service(id INTEGER)');
+      expect(() => misconfigured.authenticate({ password, client })).toThrow(
+        'storage unavailable',
+      );
+      expect(
+        other
+          .prepare("SELECT name FROM sqlite_master WHERE type='table'")
+          .all(),
+      ).toEqual([{ name: 'other_service' }]);
+      expect(other.prepare('PRAGMA journal_mode').get()?.journal_mode).toBe(
+        'delete',
+      );
+    } finally {
+      other.close();
+      misconfigured.onModuleDestroy();
+      await rm(root, { recursive: true });
+    }
   });
 
   it('authenticates the admin and rate limits failed attempts', () => {

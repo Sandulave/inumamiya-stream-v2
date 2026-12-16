@@ -25,14 +25,11 @@ export class AnalyticsController {
     return this.analytics.authenticate(body);
   }
 
+  // End old collection even for a cached tab. Historical data is read-only.
   @Post('pageview')
   @HttpCode(204)
-  record(
-    @Headers('authorization') authorization: string | undefined,
-    @Body() body: unknown,
-  ) {
+  record(@Headers('authorization') authorization: string | undefined) {
     this.analytics.assertAccess(authorization);
-    this.analytics.recordPageView(body);
   }
 
   @Get('summary')

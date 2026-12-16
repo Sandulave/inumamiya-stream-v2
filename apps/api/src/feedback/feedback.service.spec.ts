@@ -8,7 +8,10 @@ describe('FeedbackService', () => {
     listPosts: jest.fn<Promise<FeedbackPost[]>, []>(),
     putPost: jest.fn<Promise<string>, [FeedbackPost]>(),
     deletePost: jest.fn<Promise<void>, [string]>(),
-  } as unknown as jest.Mocked<FeedbackStorageService>;
+  } satisfies Pick<
+    FeedbackStorageService,
+    'listPosts' | 'putPost' | 'deletePost'
+  >;
 
   let service: FeedbackService;
 
@@ -17,7 +20,9 @@ describe('FeedbackService', () => {
     storageService.listPosts.mockResolvedValue([]);
     storageService.putPost.mockResolvedValue('feedback/posts/test.json');
     storageService.deletePost.mockResolvedValue(undefined);
-    service = new FeedbackService(storageService);
+    service = new FeedbackService(
+      storageService as unknown as FeedbackStorageService,
+    );
   });
 
   it('lists posts from storage', async () => {

@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { Readable } from 'node:stream';
 import { mkdir, mkdtemp, readFile, stat, utimes, writeFile } from 'fs/promises';
 import { join } from 'path';
 import { tmpdir } from 'os';
@@ -6,6 +9,13 @@ import { HighlightWorkerService } from './highlight-worker.service';
 import { HighlightStorageService } from './highlight-storage.service';
 import { HighlightChaptersService } from './highlight-chapters.service';
 import { AppTwitchVideo, TwitchService } from '../twitch/twitch.service';
+
+import * as pipeline from './highlight-pipeline';
+import { readLegacyTimeline } from './highlight-legacy-timeline';
+
+afterEach(() => {
+  jest.restoreAllMocks();
+});
 
 type MockS3Command = {
   input: Record<string, unknown>;
@@ -40,6 +50,7 @@ function createService(env: Record<string, string | undefined> = {}) {
     getArchiveVideosByLogin: jest.fn(),
     getAllArchiveVideosByLogin: jest.fn(),
     getStreamByLogin: jest.fn(),
+    confirmArchive: jest.fn().mockResolvedValue(true),
   } as unknown as jest.Mocked<TwitchService>;
   const storageService = new HighlightStorageService(configService);
   const chaptersService = {
@@ -133,6 +144,7 @@ describe('HighlightWorkerService', () => {
     { durationSeconds: 44457, complete: true },
     { durationSeconds: 44397, complete: true },
     { durationSeconds: 44396, complete: false },
+    { durationSeconds: 44518, complete: false },
     { durationSeconds: undefined, complete: false },
     { durationSeconds: 0, complete: false },
     { durationSeconds: '44457', complete: false },
@@ -195,12 +207,18 @@ describe('HighlightWorkerService', () => {
       });
       if (storage === 'R2') {
         const send = jest.fn().mockResolvedValue({
-          Body: { transformToString: () => Promise.resolve(raw) },
+          Body: Readable.from([Buffer.from(raw)]),
         });
         (
           storageService as unknown as { s3Client: { send: jest.Mock } }
         ).s3Client = { send };
-        jest.spyOn(storageService, 'listAnalysisRefs').mockResolvedValue([]);
+        jest.spyOn(storageService, 'listAnalysisRefs').mockResolvedValue([
+          {
+            vodId: '2878482828',
+            ref: 'highlights/2878482828/result.json',
+            etag: 'v1',
+          },
+        ]);
       } else {
         await mkdir(paths.analyzerOutputDir, { recursive: true });
         await writeFile(join(paths.analyzerOutputDir, '2878482828.json'), raw);
@@ -214,7 +232,10 @@ describe('HighlightWorkerService', () => {
 
       const summary = await service.run();
 
-      expect(processVod).toHaveBeenCalledWith(video, paths);
+      expect(processVod).toHaveBeenCalledWith(
+        video,
+        storage === 'R2' ? { ...paths, guard: { expectedEtag: 'v1' } } : paths,
+      );
       expect(summary).toMatchObject({
         alreadyAnalyzed: 0,
         target: 1,
@@ -223,209 +244,558 @@ describe('HighlightWorkerService', () => {
     },
   );
 
-  it('runs video download, chat download, analyzer, and finalize for an unanalyzed VOD', async () => {
+  function preparedTimeline() {
+    return {
+      source: 'samples',
+      durationSeconds: 18780,
+      maxPoints: 1800,
+      points: Array.from({ length: 313 }, (_, i) => ({
+        timestampSeconds: i * 60,
+        audio: { level: 0, rawDelta: 0, peakTimestampSeconds: i * 60 },
+        chat: {
+          level: 0,
+          rawScore: 0,
+          messageCount10s: 0,
+          peakTimestampSeconds: i * 60,
+        },
+      })),
+    };
+  }
+
+  const preparedMetadata = {
+    algorithmVersion: '2.0.0',
+    settingsSha256: 'a'.repeat(64),
+    featureVersions: { audio: 1, chat: 1 },
+    sources: {
+      audio: { status: 'available' },
+      chat: { status: 'available', messageCount: 0 },
+    },
+  };
+
+  async function writePrepared(
+    paths: Awaited<ReturnType<typeof createTempPaths>>,
+    override: Record<string, unknown> = {},
+    name = 'result',
+  ) {
+    const vodId = createVideo().id;
+    const directory = join(paths.tempRoot, 'cache-v2', vodId, name);
+    await mkdir(directory, { recursive: true });
+    await writeFile(
+      join(directory, 'highlights.json'),
+      JSON.stringify({
+        vodId,
+        durationSeconds: 18780,
+        sampleIntervalSeconds: 60,
+        visualizationTimeline: preparedTimeline(),
+        analysis: preparedMetadata,
+        momentCandidates: [120.1, 120.9, 360].map((timestampSeconds) => ({
+          timestampSeconds,
+          timestamp: timestampSeconds === 360 ? '00:06:00' : '00:02:00',
+          audioScore: 50,
+          chatScore: 20,
+        })),
+        ...override,
+      }),
+    );
+    await writeFile(
+      join(directory, 'chapters.json'),
+      JSON.stringify({
+        nodes: [{ positionMilliseconds: 0, description: 'cached chapter' }],
+      }),
+    );
+    return directory;
+  }
+
+  async function preparedReceipt(
+    ...[, paths, action, args]: Parameters<typeof pipeline.runPipeline>
+  ) {
+    if (action !== 'prepare') return;
+    const folder = join(
+      paths.tempRoot,
+      'cache-v2',
+      createVideo().id,
+      args?.includes('--preview') ? 'result-preview' : 'result',
+    );
+    const digest = async (name: string) =>
+      createHash('sha256')
+        .update(await readFile(join(folder, name)))
+        .digest('hex');
+    return {
+      highlightsSha256: await digest('highlights.json'),
+      chaptersSha256: await digest('chapters.json'),
+      progress: { analysis: preparedMetadata },
+    };
+  }
+
+  it.each(['highlights', 'chapters'])(
+    'rejects replaced %s bytes for the same VOD and length before the first upload',
+    async (name) => {
+      const paths = await createTempPaths();
+      const { service, storageService, twitchService } = createService();
+      const folder = await writePrepared(paths);
+      jest.spyOn(storageService, 'isR2Enabled').mockReturnValue(true);
+      const image = jest.spyOn(storageService, 'putThumbnail');
+      const put = jest.spyOn(storageService, 'putAnalysisJson');
+      const list = jest.spyOn(storageService, 'listThumbnailTimestamps');
+      jest
+        .spyOn(pipeline, 'runPipeline')
+        .mockImplementation(async (...args) => {
+          const receipt = await preparedReceipt(...args);
+          if (name === 'highlights')
+            await writePrepared(paths, { momentCandidates: [] });
+          else
+            await writeFile(
+              join(folder, 'chapters.json'),
+              JSON.stringify({
+                nodes: [{ positionMilliseconds: 0, description: 'different' }],
+              }),
+            );
+          return receipt;
+        });
+      await expect(
+        service.processVod(createVideo(), {
+          ...paths,
+          guard: { expectedEtag: null },
+        }),
+      ).rejects.toThrow('integrity');
+      expect(image).not.toHaveBeenCalled();
+      expect(put).not.toHaveBeenCalled();
+      expect(list).not.toHaveBeenCalled();
+      expect(twitchService.confirmArchive.mock.calls).toHaveLength(0);
+    },
+  );
+
+  it.each([false, true])(
+    'checks before the first image and rechecks before JSON, accepted first check=%s',
+    async (accepted) => {
+      const paths = await createTempPaths();
+      const { service, storageService, twitchService } = createService();
+      const video = createVideo();
+      await writePrepared(paths);
+      const dir = join(paths.tempRoot, 'cache-v2', video.id, 'thumbnails');
+      await mkdir(dir, { recursive: true });
+      await writeFile(
+        join(dir, '120.webp'),
+        Buffer.from('RIFF\x0c\x00\x00\x00WEBP12345678', 'binary'),
+      );
+      jest.spyOn(pipeline, 'runPipeline').mockImplementation(preparedReceipt);
+      const upload = jest
+        .spyOn(storageService, 'putThumbnail')
+        .mockResolvedValue('stored');
+      const json = jest.spyOn(storageService, 'putAnalysisJson');
+      twitchService.confirmArchive
+        .mockResolvedValueOnce(accepted)
+        .mockResolvedValue(false);
+      await expect(service.processVod(video, paths)).rejects.toThrow(
+        'metadata changed',
+      );
+      expect(upload).toHaveBeenCalledTimes(accepted ? 1 : 0);
+      expect(json).not.toHaveBeenCalled();
+      expect(twitchService.confirmArchive.mock.calls).toHaveLength(
+        accepted ? 2 : 1,
+      );
+      await expect(
+        stat(join(paths.analyzerOutputDir, video.id + '.json')),
+      ).rejects.toThrow();
+    },
+  );
+
+  it('never accepts or overwrites a malformed current object with missing V2 schema', async () => {
     const paths = await createTempPaths();
-    const { service } = createService();
-    const calls: string[] = [];
-
-    jest.spyOn(service as any, 'downloadVideo').mockImplementation(() => {
-      calls.push('video');
-      return Promise.resolve();
+    const { service, twitchService } = createService();
+    useTempPaths(service, paths);
+    const video = createVideo();
+    const dir = await writePrepared(paths, {
+      analysis: { ...preparedMetadata, algorithmVersion: '2.1.1' },
     });
-    jest.spyOn(service as any, 'downloadChat').mockImplementation(() => {
-      calls.push('chat');
-      return Promise.resolve();
-    });
-    jest.spyOn(service as any, 'runAnalyzer').mockImplementation(() => {
-      calls.push('analyzer');
-      return Promise.resolve();
-    });
-    jest.spyOn(service, 'finalizeAnalysisResult').mockImplementation(() => {
-      calls.push('finalize');
-      return Promise.resolve(join(paths.analyzerOutputDir, '2845096588.json'));
-    });
-
-    await service.processVod(createVideo(), paths);
-
-    expect(calls).toEqual(['video', 'chat', 'analyzer', 'finalize']);
+    await mkdir(paths.analyzerOutputDir, { recursive: true });
+    await writeFile(
+      join(paths.analyzerOutputDir, video.id + '.json'),
+      await readFile(join(dir, 'highlights.json')),
+    );
+    await expect(
+      service.isAnalysisComplete(video.id, paths.analyzerOutputDir, 18780),
+    ).rejects.toThrow();
+    twitchService.getAllArchiveVideosByLogin.mockResolvedValue([video]);
+    twitchService.getStreamByLogin.mockResolvedValue(null);
+    const process = jest.spyOn(service, 'processVod');
+    await expect(
+      service.run({ mode: 'local-reanalyze-all', vodId: video.id }),
+    ).rejects.toThrow();
+    expect(process).not.toHaveBeenCalled();
   });
 
-  it('reuses completed downloads for the same archive duration', async () => {
+  it('refuses a preview directory shared with the publication path', async () => {
     const paths = await createTempPaths();
-    const { service } = createService();
-    const vodTempDir = join(paths.tempRoot, '2845096588');
+    const { service, twitchService } = createService();
+    useTempPaths(service, {
+      ...paths,
+      analyzerOutputDir: join(paths.tempRoot, 'preview-v2'),
+    });
+    await expect(
+      service.run({ previewVodId: createVideo().id }),
+    ).rejects.toThrow('must differ');
+    expect(twitchService.getAllArchiveVideosByLogin.mock.calls).toHaveLength(0);
+  });
 
-    await mkdir(vodTempDir, { recursive: true });
-    await writeFile(join(vodTempDir, 'video.mp4'), 'video');
-    await writeFile(
-      join(vodTempDir, 'chat.json'),
-      JSON.stringify({ comments: [] }),
+  it('keeps existing chapters when both new chapter sources fail', async () => {
+    const paths = await createTempPaths();
+    const { service, storageService, chaptersService } = createService({
+      HIGHLIGHT_THUMBNAILS: 'false',
+    });
+    const video = createVideo();
+    const chapters = [
+      {
+        startSeconds: 0,
+        endSeconds: 18780,
+        durationSeconds: 18780,
+        categoryName: 'existing',
+      },
+    ];
+    const original = JSON.stringify({
+      vodId: video.id,
+      durationSeconds: 18780,
+      chapters,
+      momentCandidates: [],
+    });
+    await storageService.putAnalysisJson(
+      video.id,
+      original,
+      paths.analyzerOutputDir,
     );
-    await writeFile(
-      join(vodTempDir, 'downloads.json'),
-      JSON.stringify({ vodId: '2845096588', durationSeconds: 18780 }),
+    const directory = await writePrepared(paths);
+    await writeFile(join(directory, 'chapters.json'), '{"nodes":[]}');
+    chaptersService.getChapters.mockRejectedValueOnce(
+      new Error('metadata error'),
     );
+    jest.spyOn(pipeline, 'runPipeline').mockImplementation(preparedReceipt);
+    await service.processVod(video, paths);
+    const saved = await storageService.getAnalysis(
+      video.id,
+      paths.analyzerOutputDir,
+    );
+    expect(saved?.chapters).toEqual(chapters);
+    expect(saved?.momentCandidates).toHaveLength(3);
+  });
 
-    const videoDownload = jest
-      .spyOn(service as any, 'downloadVideo')
-      .mockResolvedValue(undefined);
-    const chatDownload = jest
-      .spyOn(service as any, 'downloadChat')
-      .mockResolvedValue(undefined);
-    jest.spyOn(service as any, 'runAnalyzer').mockResolvedValue(undefined);
+  it('uses the VOD graph and chapters, deduplicates webps and leaves legacy temp data alone', async () => {
+    const paths = await createTempPaths();
+    const { service, storageService, chaptersService } = createService();
+    const video = createVideo();
+    const legacy = join(paths.tempRoot, video.id);
+    await mkdir(legacy, { recursive: true });
+    await writeFile(join(legacy, 'video.mp4'), 'do not delete');
+    const webp = Buffer.from('RIFF\x0c\x00\x00\x00WEBP12345678', 'binary');
+    await storageService.putThumbnail(
+      video.id,
+      360,
+      webp,
+      paths.analyzerOutputDir,
+    );
+    const run = jest
+      .spyOn(pipeline, 'runPipeline')
+      .mockImplementation(async (_config, _paths, action) => {
+        if (action === 'prepare') {
+          await writePrepared(paths);
+          return preparedReceipt(_config, paths, action);
+        } else {
+          const directory = join(
+            paths.tempRoot,
+            'cache-v2',
+            video.id,
+            'thumbnails',
+          );
+          await mkdir(directory, { recursive: true });
+          await writeFile(join(directory, '120.webp'), webp);
+        }
+      });
+    await service.processVod(video, paths);
+    expect(run.mock.calls.map((call) => call[2])).toEqual([
+      'prepare',
+      'thumbnails',
+    ]);
+    expect(run.mock.calls[1][3]).toEqual([
+      '--vod-id',
+      video.id,
+      '--duration-seconds',
+      '18780',
+      '--run-id',
+      expect.stringMatching(/^[0-9a-f]{32}$/),
+      '--timestamps',
+      '120',
+    ]);
+    expect(run.mock.calls[1][3]?.[5]).toBe(run.mock.calls[0][3]?.[5]);
+    const final = await storageService.getAnalysis(
+      video.id,
+      paths.analyzerOutputDir,
+    );
+    expect(final?.visualizationTimeline?.source).toBe('samples');
+    expect(final?.chapters?.[0].categoryName).toBe('cached chapter');
+    expect(final?.thumbnailSeconds).toEqual([120, 360]);
+    expect(chaptersService.getChapters.mock.calls).toHaveLength(0);
+    expect(
+      await storageService.getThumbnail(video.id, 120, paths.analyzerOutputDir),
+    ).toEqual(webp);
+    expect(await readFile(join(legacy, 'video.mp4'), 'utf8')).toBe(
+      'do not delete',
+    );
+    await service.processVod(video, paths);
+    expect(
+      (await storageService.getAnalysis(video.id, paths.analyzerOutputDir))
+        ?.thumbnailSeconds,
+    ).toEqual([120, 360]);
+    expect(run.mock.calls.map((call) => call[2])).toEqual([
+      'prepare',
+      'thumbnails',
+      'prepare',
+    ]);
+  });
+
+  it('previews one archive without reading, updating or deleting published data', async () => {
+    const paths = await createTempPaths();
+    const { service, twitchService, storageService } = createService({
+      R2_BUCKET: 'incomplete configuration must not be accessed',
+      HIGHLIGHT_DELETE_OBSOLETE: 'true',
+    });
+    useTempPaths(service, paths);
+    const video = createVideo();
+    twitchService.getAllArchiveVideosByLogin.mockResolvedValue([
+      createVideo({ id: '123' }),
+      video,
+    ]);
+    twitchService.getStreamByLogin.mockResolvedValue(null);
     jest
-      .spyOn(service, 'finalizeAnalysisResult')
-      .mockResolvedValue(join(paths.analyzerOutputDir, '2845096588.json'));
+      .spyOn(storageService, 'listAnalysisRefs')
+      .mockRejectedValue(new Error('published storage read'));
+    jest
+      .spyOn(pipeline, 'runPipeline')
+      .mockImplementation(async (_config, _paths, action, args) => {
+        if (action === 'prepare') {
+          expect(args).toContain('--preview');
+          await writePrepared(paths, {}, 'result-preview');
+          return preparedReceipt(_config, paths, action, args);
+        } else throw new Error('thumbnail timeout');
+      });
+    const dir = await writePrepared(paths, { momentCandidates: [] });
+    const before = await readFile(join(dir, 'highlights.json'));
+    const summary = await service.run({ previewVodId: video.id });
+    expect(await readFile(join(dir, 'highlights.json'))).toEqual(before);
+    expect(summary).toMatchObject({
+      target: 1,
+      succeeded: 1,
+      obsoleteDeleted: 0,
+    });
+    await expect(
+      stat(join(paths.tempRoot, 'preview-v2', video.id + '.json')),
+    ).resolves.toBeDefined();
+    await expect(stat(paths.analyzerOutputDir)).rejects.toThrow();
+    await expect(service.run({ previewVodId: '999' })).rejects.toThrow(
+      'current archive',
+    );
+  });
 
-    await service.processVod(createVideo(), paths);
+  it('stops during optional images without publishing or moving to the next VOD', async () => {
+    const paths = await createTempPaths();
+    const { service, twitchService } = createService();
+    useTempPaths(service, paths);
+    const controller = new AbortController();
+    const vod = createVideo();
+    twitchService.getAllArchiveVideosByLogin.mockResolvedValue([
+      vod,
+      createVideo({ id: '123' }),
+    ]);
+    twitchService.getStreamByLogin.mockResolvedValue(null);
+    const pipelineCall = jest
+      .spyOn(pipeline, 'runPipeline')
+      .mockImplementation(async (_config, _paths, action) => {
+        if (action === 'prepare') {
+          await writePrepared(paths);
+          return preparedReceipt(_config, paths, action);
+        }
+        if (action === 'thumbnails') {
+          controller.abort(new Error('worker stopped'));
+          throw new Error('child cancelled');
+        }
+      });
+    await expect(
+      service.run({ mode: 'local-reanalyze-all', signal: controller.signal }),
+    ).rejects.toThrow('worker stopped');
+    expect(pipelineCall.mock.calls.map((call) => call[2])).toEqual([
+      'prepare',
+      'thumbnails',
+    ]);
+    await expect(
+      stat(join(paths.analyzerOutputDir, vod.id + '.json')),
+    ).rejects.toThrow();
+    await expect(stat(join(paths.tempRoot, '.worker.lock'))).rejects.toThrow();
+  });
 
-    expect(videoDownload).not.toHaveBeenCalled();
-    expect(chatDownload).not.toHaveBeenCalled();
+  it('does not automatically delete obsolete analyses', async () => {
+    const paths = await createTempPaths();
+    const { service, twitchService, storageService } = createService();
+    useTempPaths(service, paths);
+    await storageService.putAnalysisJson(
+      '333',
+      JSON.stringify({ vodId: '333', momentCandidates: [] }),
+      paths.analyzerOutputDir,
+    );
+    twitchService.getAllArchiveVideosByLogin.mockResolvedValue([
+      createVideo({ streamId: 'live' }),
+    ]);
+    twitchService.getStreamByLogin.mockResolvedValue({ id: 'live' } as Awaited<
+      ReturnType<TwitchService['getStreamByLogin']>
+    >);
+    const summary = await service.run();
+    expect(summary).toMatchObject({
+      obsoleteAnalysisJson: 1,
+      obsoleteDeleted: 0,
+    });
+    await expect(
+      stat(join(paths.analyzerOutputDir, '333.json')),
+    ).resolves.toBeDefined();
+  });
+
+  it('protects an existing archive when the new result lacks audio', async () => {
+    const paths = await createTempPaths();
+    const { service, storageService } = createService();
+    const video = createVideo();
+    const original = JSON.stringify({
+      vodId: video.id,
+      durationSeconds: 18780,
+      momentCandidates: [],
+    });
+    await storageService.putAnalysisJson(
+      video.id,
+      original,
+      paths.analyzerOutputDir,
+    );
+    await writePrepared(paths, {
+      analysis: {
+        ...preparedMetadata,
+        sources: {
+          audio: { status: 'missing' },
+          chat: preparedMetadata.sources.chat,
+        },
+      },
+    });
+    const run = jest
+      .spyOn(pipeline, 'runPipeline')
+      .mockImplementation(preparedReceipt);
+    await expect(service.processVod(video, paths)).rejects.toThrow(
+      'partial result',
+    );
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(
+      await readFile(join(paths.analyzerOutputDir, video.id + '.json'), 'utf8'),
+    ).toBe(original);
   });
 
   it.each([
-    { name: 'unmarked partial downloads', marker: undefined },
+    { durationSeconds: 18779 },
+    { visualizationTimeline: undefined },
+    { sampleIntervalSeconds: -1 },
+    { analysis: undefined },
+    { analysis: { ...preparedMetadata, settingsSha256: 'not-a-checksum' } },
+    { analysis: { ...preparedMetadata, featureVersions: { audio: 1 } } },
     {
-      name: 'downloads from a shorter live archive',
-      marker: { vodId: '2845096588', durationSeconds: 2149 },
+      analysis: {
+        ...preparedMetadata,
+        sources: { audio: { status: 'missing' }, chat: { status: 'missing' } },
+      },
     },
     {
-      name: 'downloads from another archive',
-      marker: { vodId: '999', durationSeconds: 18780 },
+      analysis: {
+        ...preparedMetadata,
+        sources: {
+          audio: { status: 'unknown' },
+          chat: preparedMetadata.sources.chat,
+        },
+      },
     },
-  ])('redownloads both files for $name', async ({ marker }) => {
-    const paths = await createTempPaths();
-    const { service } = createService();
-    const vodTempDir = join(paths.tempRoot, '2845096588');
-    const videoPath = join(vodTempDir, 'video.mp4');
-    const chatPath = join(vodTempDir, 'chat.json');
-    await mkdir(vodTempDir, { recursive: true });
-    await writeFile(videoPath, 'partial video');
-    await writeFile(chatPath, JSON.stringify({ comments: [] }));
-    if (marker) {
-      await writeFile(
-        join(vodTempDir, 'downloads.json'),
-        JSON.stringify(marker),
-      );
-    }
-    const videoDownload = jest
-      .spyOn(service as any, 'downloadVideo')
-      .mockImplementation(async () => {
-        await expect(stat(videoPath)).rejects.toThrow();
-        await expect(stat(chatPath)).rejects.toThrow();
-        await writeFile(videoPath, 'complete video');
-      });
-    const chatDownload = jest
-      .spyOn(service as any, 'downloadChat')
-      .mockImplementation(async () => {
-        await writeFile(chatPath, JSON.stringify({ comments: [] }));
-      });
-    jest.spyOn(service as any, 'runAnalyzer').mockImplementation(async () => {
-      expect(
-        JSON.parse(await readFile(join(vodTempDir, 'downloads.json'), 'utf8')),
-      ).toMatchObject({
-        vodId: '2845096588',
-        durationSeconds: 18780,
-      });
-    });
-    jest
-      .spyOn(service, 'finalizeAnalysisResult')
-      .mockResolvedValue('result.json');
+    {
+      analysis: {
+        ...preparedMetadata,
+        sources: {
+          audio: preparedMetadata.sources.audio,
+          chat: { status: 'available', messageCount: -1 },
+        },
+      },
+    },
+    {
+      momentCandidates: [
+        {
+          timestampSeconds: -1,
+          timestamp: '00:00:01',
+          audioScore: 0,
+          chatScore: 0,
+        },
+      ],
+    },
+    {
+      momentCandidates: [
+        {
+          timestampSeconds: 1,
+          playbackStartSeconds: 2,
+          timestamp: '00:00:01',
+          audioScore: 0,
+          chatScore: 0,
+        },
+      ],
+    },
+    {
+      visualizationTimeline: {
+        ...preparedTimeline(),
+        points: preparedTimeline().points.slice(0, -1),
+      },
+    },
+    ...[
+      { audio: null },
+      { timestampSeconds: 0 },
+      {
+        chat: {
+          level: 120,
+          rawScore: 0,
+          messageCount10s: 0,
+          peakTimestampSeconds: 60,
+        },
+      },
+      { audio: { level: 0, rawDelta: 0, peakTimestampSeconds: 180 } },
+    ].map((overrides) => {
+      const timeline = preparedTimeline();
+      Object.assign(timeline.points[1], overrides);
+      return { visualizationTimeline: timeline };
+    }),
+  ])(
+    'rejects incomplete V2 data before optional images or publication %#',
+    async (override) => {
+      const paths = await createTempPaths();
+      const { service } = createService();
+      const video = createVideo();
+      await writePrepared(paths, override);
+      const run = jest
+        .spyOn(pipeline, 'runPipeline')
+        .mockImplementation(preparedReceipt);
+      await expect(service.processVod(video, paths)).rejects.toThrow();
+      expect(run).toHaveBeenCalledTimes(1);
+      await expect(
+        stat(join(paths.analyzerOutputDir, video.id + '.json')),
+      ).rejects.toThrow();
+    },
+  );
 
-    await service.processVod(createVideo(), paths);
-
-    expect(videoDownload).toHaveBeenCalledTimes(1);
-    expect(chatDownload).toHaveBeenCalledTimes(1);
-  });
-
-  it('does not reuse files left by an interrupted chat download', async () => {
-    const paths = await createTempPaths();
-    const { service } = createService();
-    const vodTempDir = join(paths.tempRoot, '2845096588');
-    const videoDownload = jest
-      .spyOn(service as any, 'downloadVideo')
-      .mockImplementation(async () => {
-        await writeFile(join(vodTempDir, 'video.mp4'), 'video');
-      });
-    const chatDownload = jest
-      .spyOn(service as any, 'downloadChat')
-      .mockImplementation(async () => {
-        await writeFile(
-          join(vodTempDir, 'chat.json'),
-          JSON.stringify({ comments: [] }),
-        );
-        throw new Error('chat download interrupted');
-      });
-    const analyzer = jest
-      .spyOn(service as any, 'runAnalyzer')
-      .mockResolvedValue(undefined);
-    jest
-      .spyOn(service, 'finalizeAnalysisResult')
-      .mockResolvedValue('result.json');
-
-    await expect(service.processVod(createVideo(), paths)).rejects.toThrow(
-      'chat download interrupted',
+  it('filters secrets from the external media process', () => {
+    const env = pipeline.toolEnvironment(
+      new ConfigService({
+        TWITCH_DOWNLOADER_CLI: 'td',
+        HIGHLIGHT_DECODE_SINGLE_CPU: 'true',
+        R2_SECRET_ACCESS_KEY: 'secret',
+        TWITCH_CLIENT_SECRET: 'secret',
+      }),
     );
-    await expect(stat(join(vodTempDir, 'downloads.json'))).rejects.toThrow();
-    expect(analyzer).not.toHaveBeenCalled();
-
-    chatDownload.mockImplementation(async () => {
-      await writeFile(
-        join(vodTempDir, 'chat.json'),
-        JSON.stringify({ comments: [] }),
-      );
-    });
-    await service.processVod(createVideo(), paths);
-
-    expect(videoDownload).toHaveBeenCalledTimes(2);
-    expect(chatDownload).toHaveBeenCalledTimes(2);
-    expect(analyzer).toHaveBeenCalledTimes(1);
-  });
-
-  it('invalidates the completed download marker when analysis fails', async () => {
-    const paths = await createTempPaths();
-    const { service } = createService();
-    const vodTempDir = join(paths.tempRoot, '2845096588');
-    const videoPath = join(vodTempDir, 'video.mp4');
-    const chatPath = join(vodTempDir, 'chat.json');
-    const downloadsPath = join(vodTempDir, 'downloads.json');
-    await mkdir(vodTempDir, { recursive: true });
-    await writeFile(videoPath, 'complete video');
-    await writeFile(chatPath, JSON.stringify({ comments: [] }));
-    await writeFile(
-      downloadsPath,
-      JSON.stringify({ vodId: '2845096588', durationSeconds: 18780 }),
-    );
-
-    const videoDownload = jest
-      .spyOn(service as any, 'downloadVideo')
-      .mockImplementation(async () => {
-        await writeFile(videoPath, 'redownloaded video');
-      });
-    const chatDownload = jest
-      .spyOn(service as any, 'downloadChat')
-      .mockImplementation(async () => {
-        await writeFile(chatPath, JSON.stringify({ comments: [] }));
-      });
-    const analyzer = jest
-      .spyOn(service as any, 'runAnalyzer')
-      .mockRejectedValueOnce(new Error('decoder stopped'));
-    jest
-      .spyOn(service, 'finalizeAnalysisResult')
-      .mockResolvedValue('result.json');
-
-    await expect(service.processVod(createVideo(), paths)).rejects.toThrow(
-      'decoder stopped',
-    );
-    await expect(stat(downloadsPath)).rejects.toThrow();
-    await expect(stat(videoPath)).resolves.toBeDefined();
-    await expect(stat(chatPath)).resolves.toBeDefined();
-
-    analyzer.mockResolvedValue(undefined);
-    await service.processVod(createVideo(), paths);
-
-    expect(videoDownload).toHaveBeenCalledTimes(1);
-    expect(chatDownload).toHaveBeenCalledTimes(1);
+    expect(env.TWITCH_DOWNLOADER_CLI).toBe('td');
+    expect(env.HIGHLIGHT_DECODE_SINGLE_CPU).toBe('true');
+    expect(env.R2_SECRET_ACCESS_KEY).toBeUndefined();
+    expect(env.TWITCH_CLIENT_SECRET).toBeUndefined();
   });
 
   it('finalizes analyzer output only when vodId matches', async () => {
@@ -498,102 +868,31 @@ describe('HighlightWorkerService', () => {
       ).rejects.toThrow();
 
       expect(thumbnails).not.toHaveBeenCalled();
-      expect(chaptersService.getChapters).not.toHaveBeenCalled();
+      expect(chaptersService.getChapters.mock.calls).toHaveLength(0);
       expect(send).not.toHaveBeenCalled();
       await expect(readFile(finalPath, 'utf8')).resolves.toBe(previous);
     },
   );
 
-  it('discards truncated downloads after coverage validation fails and redownloads on retry', async () => {
+  it('refuses invalid inputs before starting a downloader', async () => {
     const paths = await createTempPaths();
     const { service } = createService();
-    const video = createVideo({ duration: '12h20m57s' });
-    const vodTempDir = join(paths.tempRoot, video.id);
-    await mkdir(paths.analyzerOutputDir, { recursive: true });
-    const videoDownload = jest
-      .spyOn(service as any, 'downloadVideo')
-      .mockImplementation(async () => {
-        await writeFile(join(vodTempDir, 'video.mp4'), 'video');
-      });
-    const chatDownload = jest
-      .spyOn(service as any, 'downloadChat')
-      .mockImplementation(async () => {
-        await writeFile(
-          join(vodTempDir, 'chat.json'),
-          JSON.stringify({ comments: [] }),
-        );
-      });
-    const analyzer = jest
-      .spyOn(service as any, 'runAnalyzer')
-      .mockImplementation(async () => {
-        await writeFile(
-          join(paths.analyzerOutputDir, 'highlights.json'),
-          JSON.stringify({
-            vodId: video.id,
-            durationSeconds: 2149,
-            momentCandidates: [],
-          }),
-        );
-      });
-    const thumbnails = jest
-      .spyOn(service as any, 'generateAndStoreThumbnails')
-      .mockResolvedValue(undefined);
-
-    await expect(service.processVod(video, paths)).rejects.toThrow();
-    for (const filename of ['downloads.json', 'video.mp4', 'chat.json']) {
-      await expect(stat(join(vodTempDir, filename))).rejects.toThrow();
+    const run = jest
+      .spyOn(pipeline, 'runPipeline')
+      .mockImplementation(preparedReceipt);
+    for (const invalid of [
+      { id: '../1' },
+      { duration: '' },
+      { type: 'upload' },
+    ]) {
+      await expect(
+        service.processVod(createVideo(invalid), paths),
+      ).rejects.toThrow('Invalid archive');
     }
-    expect(thumbnails).not.toHaveBeenCalled();
-    await expect(
-      stat(join(paths.analyzerOutputDir, `${video.id}.json`)),
-    ).rejects.toThrow();
-
-    analyzer.mockImplementation(async () => {
-      await writeFile(
-        join(paths.analyzerOutputDir, 'highlights.json'),
-        JSON.stringify({
-          vodId: video.id,
-          durationSeconds: 44456.7,
-          momentCandidates: [],
-        }),
-      );
-    });
-    await service.processVod(video, paths);
-
-    expect(videoDownload).toHaveBeenCalledTimes(2);
-    expect(chatDownload).toHaveBeenCalledTimes(2);
-    expect(thumbnails).toHaveBeenCalledTimes(1);
-    await expect(
-      readFile(join(paths.analyzerOutputDir, `${video.id}.json`), 'utf8'),
-    ).resolves.toContain('44456.7');
-  });
-
-  it('keeps temp files when analysis fails and removes them on success', async () => {
-    const paths = await createTempPaths();
-    const { service } = createService();
-    const vodTempDir = join(paths.tempRoot, '2845096588');
-    const videoPath = join(vodTempDir, 'video.mp4');
-
-    jest.spyOn(service as any, 'downloadVideo').mockImplementation(async () => {
-      await writeFile(videoPath, 'video');
-    });
-    jest.spyOn(service as any, 'downloadChat').mockResolvedValue(undefined);
-    jest
-      .spyOn(service as any, 'runAnalyzer')
-      .mockRejectedValueOnce(new Error('analysis failed'));
-
-    await expect(service.processVod(createVideo(), paths)).rejects.toThrow(
-      'analysis failed',
-    );
-    await expect(stat(videoPath)).resolves.toBeDefined();
-
-    jest.spyOn(service as any, 'runAnalyzer').mockResolvedValue(undefined);
-    jest
-      .spyOn(service, 'finalizeAnalysisResult')
-      .mockResolvedValue(join(paths.analyzerOutputDir, '2845096588.json'));
-
-    await service.processVod(createVideo(), paths);
-    await expect(stat(vodTempDir)).rejects.toThrow();
+    expect(run).not.toHaveBeenCalled();
+    expect(
+      service.isCurrentLiveVod(createVideo({ streamId: undefined }), 'live'),
+    ).toBe(true);
   });
 
   it('does not run twice when a fresh worker lock already exists', async () => {
@@ -610,6 +909,258 @@ describe('HighlightWorkerService', () => {
     await service.run();
 
     expect(twitchService.getAllArchiveVideosByLogin.mock.calls).toHaveLength(0);
+  });
+
+  it('serializes stale lock recovery and resumes immediately after a dead worker', async () => {
+    const paths = await createTempPaths();
+    const lock = join(paths.tempRoot, '.worker.lock');
+    await mkdir(paths.tempRoot, { recursive: true });
+    const dead = spawnSync(process.execPath, ['-e', 'process.exit(0)']);
+    expect(dead.status).toBe(0);
+    await writeFile(lock, JSON.stringify({ pid: dead.pid }));
+    const workers = [createService().service, createService().service];
+    const results = await Promise.all(workers.map((w) => w.acquireLock(lock)));
+    expect(results.filter(Boolean)).toHaveLength(1);
+    const owner = workers[results.indexOf(true)];
+    const other = workers[results.indexOf(false)];
+    await other.releaseLock(lock);
+    expect(await other.acquireLock(lock)).toBe(false);
+    await owner.releaseLock(lock);
+    expect(await other.acquireLock(lock)).toBe(true);
+    await other.releaseLock(lock);
+  });
+
+  it('defers failures on the server, processes the next pending archive and lets a local run retry', async () => {
+    const paths = await createTempPaths();
+    const { service, twitchService } = createService();
+    useTempPaths(service, paths);
+    const first = createVideo({ id: '111', createdAt: '2026-11-18T12:00:00Z' });
+    const second = createVideo({
+      id: '222',
+      createdAt: '2026-11-17T12:00:00Z',
+    });
+    twitchService.getAllArchiveVideosByLogin.mockResolvedValue([
+      first,
+      second,
+      first,
+    ]);
+    twitchService.getStreamByLogin.mockResolvedValue(null);
+    const processVod = jest
+      .spyOn(service, 'processVod')
+      .mockRejectedValueOnce(new Error('unavailable'))
+      .mockResolvedValue({});
+    expect((await service.run()).failed).toHaveLength(1);
+    expect(await service.run()).toMatchObject({ deferred: 1, succeeded: 1 });
+    twitchService.getAllArchiveVideosByLogin.mockResolvedValue([first]);
+    expect(await service.run({ dryRun: true })).toMatchObject({
+      deferred: 1,
+      target: 0,
+    });
+    expect(
+      await service.run({ mode: 'local-analyze-missing-all' }),
+    ).toMatchObject({ deferred: 0, succeeded: 1 });
+    expect(processVod.mock.calls.map(([video]) => video.id)).toEqual([
+      '111',
+      '222',
+      '111',
+    ]);
+  });
+
+  it('retries after cooldown or a change of archive duration', async () => {
+    const paths = await createTempPaths();
+    const { service, twitchService } = createService();
+    useTempPaths(service, paths);
+    const video = createVideo();
+    twitchService.getAllArchiveVideosByLogin.mockResolvedValue([video]);
+    twitchService.getStreamByLogin.mockResolvedValue(null);
+    const processVod = jest
+      .spyOn(service, 'processVod')
+      .mockRejectedValue(new Error('timeout'));
+    const start = Date.now();
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(start);
+    await service.run();
+    clock.mockReturnValue(start + 29 * 60000);
+    expect((await service.run()).target).toBe(0);
+    clock.mockReturnValue(start + 30 * 60000);
+    expect((await service.run()).target).toBe(1);
+    clock.mockReturnValue(start + 89 * 60000);
+    expect((await service.run()).target).toBe(0);
+    twitchService.getAllArchiveVideosByLogin.mockResolvedValue([
+      { ...video, duration: '7h' },
+    ]);
+    expect((await service.run()).target).toBe(1);
+    expect(processVod).toHaveBeenCalledTimes(3);
+  });
+
+  it('reuses validated R2 coverage only for the same ETag and archive duration', async () => {
+    const paths = await createTempPaths();
+    const { service, twitchService, storageService } = createService({
+      R2_ENDPOINT: 'https://example.r2.cloudflarestorage.com',
+      R2_ACCESS_KEY_ID: 'test-access-key',
+      R2_SECRET_ACCESS_KEY: 'test-secret-key',
+      R2_BUCKET: 'test-bucket',
+    });
+    useTempPaths(service, paths);
+    const video = createVideo();
+    twitchService.getAllArchiveVideosByLogin.mockResolvedValue([video]);
+    twitchService.getStreamByLogin.mockResolvedValue(null);
+    let etag: string | undefined = 'a';
+    let reads = 0;
+    const raw = JSON.stringify({
+      vodId: video.id,
+      durationSeconds: 18780,
+      momentCandidates: [],
+    });
+    const send = jest.fn().mockImplementation((command: MockS3Command) => {
+      if (command.input.Prefix)
+        return Promise.resolve({
+          IsTruncated: false,
+          Contents: [
+            { Key: 'highlights/' + video.id + '/result.json', ETag: etag },
+          ],
+        });
+      reads++;
+      return Promise.resolve({
+        Body: Readable.from([Buffer.from(raw)]),
+      });
+    });
+    (storageService as unknown as { s3Client: { send: jest.Mock } }).s3Client =
+      { send };
+    const processVod = jest.spyOn(service, 'processVod').mockResolvedValue({});
+    expect((await service.run()).alreadyAnalyzed).toBe(1);
+    expect((await service.run()).alreadyAnalyzed).toBe(1);
+    expect(reads).toBe(1);
+    etag = 'b';
+    expect((await service.run({ dryRun: true })).alreadyAnalyzed).toBe(1);
+    await service.run();
+    expect(reads).toBe(3);
+    await service.run();
+    expect(reads).toBe(3);
+    etag = undefined;
+    await service.run();
+    expect(reads).toBe(4);
+    etag = 'b';
+    twitchService.getAllArchiveVideosByLogin.mockResolvedValue([
+      { ...video, duration: '7h' },
+    ]);
+    expect((await service.run()).target).toBe(1);
+    expect(reads).toBe(5);
+    expect(processVod).toHaveBeenCalledTimes(1);
+  });
+
+  it('avoids per-VOD reads for absent keys and preserves an unreadable R2 object', async () => {
+    const paths = await createTempPaths();
+    const { service, twitchService, storageService } = createService({
+      R2_ENDPOINT: 'https://example.r2.cloudflarestorage.com',
+      R2_ACCESS_KEY_ID: 'test-access-key',
+      R2_SECRET_ACCESS_KEY: 'test-secret-key',
+      R2_BUCKET: 'test-bucket',
+    });
+    useTempPaths(service, paths);
+    const videos = Array.from({ length: 40 }, (_, i) =>
+      createVideo({ id: String(1000 + i) }),
+    );
+    twitchService.getAllArchiveVideosByLogin.mockResolvedValue(videos);
+    twitchService.getStreamByLogin.mockResolvedValue(null);
+    const send = jest
+      .fn()
+      .mockResolvedValueOnce({
+        IsTruncated: false,
+        Contents: [{ Key: 'highlights/1000/result.json', ETag: 'old' }],
+      })
+      .mockRejectedValueOnce(new Error('read failed'));
+    (storageService as unknown as { s3Client: { send: jest.Mock } }).s3Client =
+      { send };
+    const processVod = jest.spyOn(service, 'processVod').mockResolvedValue({});
+    const result = await service.run();
+    expect(result.failed.map((f) => f.vodId)).toEqual(['1000']);
+    expect(result.succeeded).toBe(1);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(getCommandInput(send, 1).Key).toBe('highlights/1000/result.json');
+    expect(processVod).toHaveBeenCalledWith(videos[1], {
+      ...paths,
+      guard: { expectedEtag: null },
+    });
+  });
+
+  it('does not overwrite an unreadable local result and continues with a different VOD', async () => {
+    const paths = await createTempPaths();
+    const { service, twitchService } = createService();
+    useTempPaths(service, paths);
+    const video = createVideo();
+    const other = createVideo({ id: '789' });
+    await mkdir(paths.analyzerOutputDir, { recursive: true });
+    const path = join(paths.analyzerOutputDir, video.id + '.json');
+    await writeFile(path, '{broken');
+    twitchService.getAllArchiveVideosByLogin.mockResolvedValue([video, other]);
+    twitchService.getStreamByLogin.mockResolvedValue(null);
+    const processVod = jest.spyOn(service, 'processVod').mockResolvedValue({});
+    const result = await service.run();
+    expect(result.failed.map((item) => item.vodId)).toEqual([video.id]);
+    expect(processVod).toHaveBeenCalledTimes(1);
+    expect(processVod).toHaveBeenCalledWith(other, paths);
+    expect(await readFile(path, 'utf8')).toBe('{broken');
+  });
+
+  it('does not start a targeted reanalysis when the prior result cannot be read', async () => {
+    const paths = await createTempPaths();
+    const { service, twitchService, storageService } = createService();
+    useTempPaths(service, paths);
+    const video = createVideo();
+    twitchService.getAllArchiveVideosByLogin.mockResolvedValue([video]);
+    twitchService.getStreamByLogin.mockResolvedValue(null);
+    jest
+      .spyOn(storageService, 'getAnalysis')
+      .mockRejectedValue(new Error('read failed'));
+    const processVod = jest.spyOn(service, 'processVod').mockResolvedValue({});
+    await expect(
+      service.run({ mode: 'local-reanalyze-all', vodId: video.id }),
+    ).rejects.toThrow('read failed');
+    expect(processVod).not.toHaveBeenCalled();
+  });
+
+  it('protects existing chapters when the fallback lookup itself fails', async () => {
+    const paths = await createTempPaths();
+    const { service, storageService } = createService();
+    const directory = await writePrepared(paths);
+    await writeFile(join(directory, 'chapters.json'), '{"nodes":[]}');
+    jest
+      .spyOn(storageService, 'getAnalysis')
+      .mockRejectedValue(new Error('read failed'));
+    const run = jest
+      .spyOn(pipeline, 'runPipeline')
+      .mockImplementation(preparedReceipt);
+    await expect(service.processVod(createVideo(), paths)).rejects.toThrow(
+      'read failed',
+    );
+    expect(run).toHaveBeenCalledTimes(1);
+    await expect(stat(paths.analyzerOutputDir)).rejects.toThrow();
+  });
+
+  it('limits targeted reanalysis to one ID, even if repeated in the listing', async () => {
+    const paths = await createTempPaths();
+    const { service, twitchService, storageService } = createService({
+      HIGHLIGHT_DELETE_OBSOLETE: 'true',
+    });
+    useTempPaths(service, paths);
+    const selected = createVideo();
+    twitchService.getAllArchiveVideosByLogin.mockResolvedValue([
+      createVideo({ id: '999' }),
+      selected,
+      selected,
+    ]);
+    twitchService.getStreamByLogin.mockResolvedValue(null);
+    const list = jest.spyOn(storageService, 'listAnalysisRefs');
+    const processVod = jest.spyOn(service, 'processVod').mockResolvedValue({});
+    await expect(service.run({ vodId: selected.id })).rejects.toThrow(
+      'reanalyze-all',
+    );
+    expect(
+      await service.run({ mode: 'local-reanalyze-all', vodId: selected.id }),
+    ).toMatchObject({ target: 1, succeeded: 1 });
+    expect(list).not.toHaveBeenCalled();
+    expect(processVod).toHaveBeenCalledWith(selected, paths);
+    expect(processVod).toHaveBeenCalledTimes(1);
   });
 
   it('recovers a stale worker lock', async () => {
@@ -655,17 +1206,17 @@ describe('HighlightWorkerService', () => {
     useTempPaths(service, paths);
     await mkdir(paths.analyzerOutputDir, { recursive: true });
     await writeFile(
-      join(paths.analyzerOutputDir, 'vod-2.json'),
+      join(paths.analyzerOutputDir, '302.json'),
       JSON.stringify({
-        vodId: 'vod-2',
+        vodId: '302',
         durationSeconds: 18780,
         momentCandidates: [],
       }),
     );
     twitchService.getAllArchiveVideosByLogin.mockResolvedValue([
-      createVideo({ id: 'vod-1', createdAt: '2026-08-15T00:00:00Z' }),
-      createVideo({ id: 'vod-2', createdAt: '2026-08-14T00:00:00Z' }),
-      createVideo({ id: 'vod-3', createdAt: '2026-08-13T00:00:00Z' }),
+      createVideo({ id: '301', createdAt: '2026-08-15T00:00:00Z' }),
+      createVideo({ id: '302', createdAt: '2026-08-14T00:00:00Z' }),
+      createVideo({ id: '303', createdAt: '2026-08-13T00:00:00Z' }),
     ]);
     twitchService.getStreamByLogin.mockResolvedValue(null);
     const processed: string[] = [];
@@ -676,7 +1227,7 @@ describe('HighlightWorkerService', () => {
 
     const summary = await service.run();
 
-    expect(processed).toEqual(['vod-1']);
+    expect(processed).toEqual(['301']);
     expect(summary).toMatchObject({
       mode: 'server-incremental',
       twitchArchives: 3,
@@ -694,9 +1245,9 @@ describe('HighlightWorkerService', () => {
     useTempPaths(service, paths);
     await mkdir(paths.analyzerOutputDir, { recursive: true });
     twitchService.getAllArchiveVideosByLogin.mockResolvedValue([
-      createVideo({ id: 'vod-1', createdAt: '2026-08-15T00:00:00Z' }),
-      createVideo({ id: 'vod-2', createdAt: '2026-08-14T00:00:00Z' }),
-      createVideo({ id: 'vod-3', createdAt: '2026-08-13T00:00:00Z' }),
+      createVideo({ id: '301', createdAt: '2026-08-15T00:00:00Z' }),
+      createVideo({ id: '302', createdAt: '2026-08-14T00:00:00Z' }),
+      createVideo({ id: '303', createdAt: '2026-08-13T00:00:00Z' }),
     ]);
     twitchService.getStreamByLogin.mockResolvedValue(null);
     const processed: string[] = [];
@@ -716,7 +1267,7 @@ describe('HighlightWorkerService', () => {
     await service.run();
     const summary = await service.run();
 
-    expect(processed).toEqual(['vod-1', 'vod-2']);
+    expect(processed).toEqual(['301', '302']);
     expect(summary).toMatchObject({
       alreadyAnalyzed: 1,
       target: 1,
@@ -731,9 +1282,9 @@ describe('HighlightWorkerService', () => {
     });
     useTempPaths(service, paths);
     twitchService.getAllArchiveVideosByLogin.mockResolvedValue([
-      createVideo({ id: 'old', createdAt: '2026-08-08T00:00:00Z' }),
-      createVideo({ id: 'new', createdAt: '2026-08-15T00:00:00Z' }),
-      createVideo({ id: 'middle', createdAt: '2026-08-12T00:00:00Z' }),
+      createVideo({ id: '401', createdAt: '2026-08-08T00:00:00Z' }),
+      createVideo({ id: '403', createdAt: '2026-08-15T00:00:00Z' }),
+      createVideo({ id: '402', createdAt: '2026-08-12T00:00:00Z' }),
     ]);
     twitchService.getStreamByLogin.mockResolvedValue(null);
     const processed: string[] = [];
@@ -744,7 +1295,7 @@ describe('HighlightWorkerService', () => {
 
     await service.run();
 
-    expect(processed).toEqual(['new']);
+    expect(processed).toEqual(['403']);
   });
 
   it('server records a failure summary for the selected VOD', async () => {
@@ -754,9 +1305,9 @@ describe('HighlightWorkerService', () => {
     });
     useTempPaths(service, paths);
     twitchService.getAllArchiveVideosByLogin.mockResolvedValue([
-      createVideo({ id: 'vod-1', createdAt: '2026-08-15T00:00:00Z' }),
-      createVideo({ id: 'vod-2', createdAt: '2026-08-14T00:00:00Z' }),
-      createVideo({ id: 'vod-3', createdAt: '2026-08-13T00:00:00Z' }),
+      createVideo({ id: '301', createdAt: '2026-08-15T00:00:00Z' }),
+      createVideo({ id: '302', createdAt: '2026-08-14T00:00:00Z' }),
+      createVideo({ id: '303', createdAt: '2026-08-13T00:00:00Z' }),
     ]);
     twitchService.getStreamByLogin.mockResolvedValue(null);
     const processed: string[] = [];
@@ -767,10 +1318,10 @@ describe('HighlightWorkerService', () => {
 
     const summary = await service.run();
 
-    expect(processed).toEqual(['vod-1']);
+    expect(processed).toEqual(['301']);
     expect(summary.succeeded).toBe(0);
     expect(summary.failed).toEqual([
-      { vodId: 'vod-1', reason: 'analyze.py failed' },
+      { vodId: '301', reason: 'analyze.py failed' },
     ]);
   });
 
@@ -781,16 +1332,16 @@ describe('HighlightWorkerService', () => {
     });
     useTempPaths(service, paths);
     await mkdir(paths.analyzerOutputDir, { recursive: true });
-    for (const vodId of ['vod-1', 'vod-2', 'vod-3']) {
+    for (const vodId of ['301', '302', '303']) {
       await writeFile(
         join(paths.analyzerOutputDir, `${vodId}.json`),
         JSON.stringify({ vodId, durationSeconds: 18780, momentCandidates: [] }),
       );
     }
     twitchService.getAllArchiveVideosByLogin.mockResolvedValue([
-      createVideo({ id: 'vod-1', createdAt: '2026-08-15T00:00:00Z' }),
-      createVideo({ id: 'vod-2', createdAt: '2026-08-14T00:00:00Z' }),
-      createVideo({ id: 'vod-3', createdAt: '2026-08-13T00:00:00Z' }),
+      createVideo({ id: '301', createdAt: '2026-08-15T00:00:00Z' }),
+      createVideo({ id: '302', createdAt: '2026-08-14T00:00:00Z' }),
+      createVideo({ id: '303', createdAt: '2026-08-13T00:00:00Z' }),
     ]);
     twitchService.getStreamByLogin.mockResolvedValue(null);
     const processVod = jest.spyOn(service, 'processVod');
@@ -814,7 +1365,7 @@ describe('HighlightWorkerService', () => {
     useTempPaths(service, paths);
     const videos = Array.from({ length: 37 }, (_, index) =>
       createVideo({
-        id: `vod-${index + 1}`,
+        id: String(index + 301),
         createdAt: new Date(Date.UTC(2026, 7, 15 - index)).toISOString(),
       }),
     );
@@ -829,7 +1380,7 @@ describe('HighlightWorkerService', () => {
     const summary = await service.run({ mode: 'local-reanalyze-all' });
 
     expect(processed).toHaveLength(37);
-    expect(processed[0]).toBe('vod-1');
+    expect(processed[0]).toBe('301');
     expect(summary.target).toBe(37);
     expect(summary.succeeded).toBe(37);
   });
@@ -842,17 +1393,17 @@ describe('HighlightWorkerService', () => {
     useTempPaths(service, paths);
     await mkdir(paths.analyzerOutputDir, { recursive: true });
     await writeFile(
-      join(paths.analyzerOutputDir, 'vod-2.json'),
+      join(paths.analyzerOutputDir, '302.json'),
       JSON.stringify({
-        vodId: 'vod-2',
+        vodId: '302',
         durationSeconds: 18780,
         momentCandidates: [],
       }),
     );
     twitchService.getAllArchiveVideosByLogin.mockResolvedValue([
-      createVideo({ id: 'vod-1', createdAt: '2026-08-15T00:00:00Z' }),
-      createVideo({ id: 'vod-2', createdAt: '2026-08-14T00:00:00Z' }),
-      createVideo({ id: 'vod-3', createdAt: '2026-08-13T00:00:00Z' }),
+      createVideo({ id: '301', createdAt: '2026-08-15T00:00:00Z' }),
+      createVideo({ id: '302', createdAt: '2026-08-14T00:00:00Z' }),
+      createVideo({ id: '303', createdAt: '2026-08-13T00:00:00Z' }),
     ]);
     twitchService.getStreamByLogin.mockResolvedValue(null);
     const processed: string[] = [];
@@ -863,7 +1414,7 @@ describe('HighlightWorkerService', () => {
 
     const summary = await service.run({ mode: 'local-analyze-missing-all' });
 
-    expect(processed).toEqual(['vod-1', 'vod-3']);
+    expect(processed).toEqual(['301', '303']);
     expect(summary).toMatchObject({
       mode: 'local-analyze-missing-all',
       twitchArchives: 3,
@@ -880,8 +1431,8 @@ describe('HighlightWorkerService', () => {
     });
     useTempPaths(service, paths);
     twitchService.getAllArchiveVideosByLogin.mockResolvedValue([
-      createVideo({ id: 'vod-1' }),
-      createVideo({ id: 'vod-2' }),
+      createVideo({ id: '301' }),
+      createVideo({ id: '302' }),
     ]);
     twitchService.getStreamByLogin.mockResolvedValue(null);
     const processVod = jest.spyOn(service, 'processVod');
@@ -905,16 +1456,16 @@ describe('HighlightWorkerService', () => {
     useTempPaths(service, paths);
     await mkdir(paths.analyzerOutputDir, { recursive: true });
     await writeFile(
-      join(paths.analyzerOutputDir, 'vod-1.json'),
+      join(paths.analyzerOutputDir, '301.json'),
       JSON.stringify({
-        vodId: 'vod-1',
+        vodId: '301',
         durationSeconds: 18780,
         momentCandidates: [],
       }),
     );
     twitchService.getAllArchiveVideosByLogin.mockResolvedValue([
-      createVideo({ id: 'vod-1' }),
-      createVideo({ id: 'vod-2' }),
+      createVideo({ id: '301' }),
+      createVideo({ id: '302' }),
     ]);
     twitchService.getStreamByLogin.mockResolvedValue(null);
     const processed: string[] = [];
@@ -925,7 +1476,7 @@ describe('HighlightWorkerService', () => {
 
     const summary = await service.run({ mode: 'local-reanalyze-all' });
 
-    expect(processed).toEqual(['vod-1', 'vod-2']);
+    expect(processed).toEqual(['301', '302']);
     expect(summary).toMatchObject({
       mode: 'local-reanalyze-all',
       alreadyAnalyzed: 1,
@@ -941,9 +1492,9 @@ describe('HighlightWorkerService', () => {
     });
     useTempPaths(service, paths);
     twitchService.getAllArchiveVideosByLogin.mockResolvedValue([
-      createVideo({ id: 'vod-1', createdAt: '2026-08-15T00:00:00Z' }),
-      createVideo({ id: 'vod-2', createdAt: '2026-08-14T00:00:00Z' }),
-      createVideo({ id: 'vod-3', createdAt: '2026-08-13T00:00:00Z' }),
+      createVideo({ id: '301', createdAt: '2026-08-15T00:00:00Z' }),
+      createVideo({ id: '302', createdAt: '2026-08-14T00:00:00Z' }),
+      createVideo({ id: '303', createdAt: '2026-08-13T00:00:00Z' }),
     ]);
     twitchService.getStreamByLogin.mockResolvedValue(null);
     const processed: string[] = [];
@@ -957,7 +1508,7 @@ describe('HighlightWorkerService', () => {
       maxVods: 2,
     });
 
-    expect(processed).toEqual(['vod-1', 'vod-2']);
+    expect(processed).toEqual(['301', '302']);
     expect(summary.target).toBe(2);
   });
 
@@ -968,7 +1519,7 @@ describe('HighlightWorkerService', () => {
     });
     useTempPaths(service, paths);
     twitchService.getAllArchiveVideosByLogin.mockResolvedValue([
-      createVideo({ id: 'vod-1' }),
+      createVideo({ id: '301' }),
     ]);
     twitchService.getStreamByLogin.mockResolvedValue(null);
     const processVod = jest.spyOn(service, 'processVod');
@@ -998,7 +1549,17 @@ describe('HighlightWorkerService', () => {
     );
     await writeFile(
       join(paths.analyzerOutputDir, 'highlights.json'),
-      JSON.stringify({ vodId: '2845096588', momentCandidates: ['new'] }),
+      JSON.stringify({
+        vodId: '2845096588',
+        momentCandidates: [
+          {
+            timestampSeconds: 3,
+            audioScore: 8,
+            chatScore: 10,
+            timestamp: 'new',
+          },
+        ],
+      }),
     );
 
     await service.finalizeAnalysisResult('2845096588', paths.analyzerOutputDir);
@@ -1117,7 +1678,9 @@ describe('HighlightWorkerService', () => {
     await service.finalizeAnalysisResult('2845096588', paths.analyzerOutputDir);
 
     await expect(readFile(finalPath, 'utf8')).resolves.toContain('Star Fox');
-    expect(chaptersService.getChapters).toHaveBeenCalledWith('2845096588', 120);
+    expect(chaptersService.getChapters.mock.calls).toEqual([
+      ['2845096588', 120],
+    ]);
   });
 
   it('keeps finalized analysis when chapter fetch fails', async () => {
@@ -1146,7 +1709,6 @@ describe('HighlightWorkerService', () => {
 
   it('downsamples visualizationTimeline and keeps bucket peaks', async () => {
     const paths = await createTempPaths();
-    const { service } = createService();
     const lines = [
       'timestamp_seconds,audio_delta,event_chat_score,chat_message_count_10s',
     ];
@@ -1163,26 +1725,20 @@ describe('HighlightWorkerService', () => {
       lines.join('\n'),
     );
 
-    const timeline = await (service as any).buildVisualizationTimeline(
-      paths.analyzerOutputDir,
-      { durationSeconds: 2000, momentCandidates: [] },
-    );
+    const timeline = await readLegacyTimeline(paths.analyzerOutputDir, 2000);
 
+    if (!timeline) throw new Error('Legacy CSV graph missing');
     expect(timeline.points.length).toBeLessThanOrEqual(1800);
     expect(
       timeline.points.some(
-        (point: {
-          audio: { rawDelta: number; peakTimestampSeconds: number };
-        }) =>
+        (point) =>
           point.audio.rawDelta === 100 &&
           point.audio.peakTimestampSeconds === 1999,
       ),
     ).toBe(true);
     expect(
       timeline.points.some(
-        (point: {
-          chat: { messageCount10s: number; peakTimestampSeconds: number };
-        }) =>
+        (point) =>
           point.chat.messageCount10s === 50 &&
           point.chat.peakTimestampSeconds === 1000,
       ),
@@ -1191,7 +1747,6 @@ describe('HighlightWorkerService', () => {
 
   it('returns an empty visualizationTimeline for an empty timeline csv', async () => {
     const paths = await createTempPaths();
-    const { service } = createService();
 
     await mkdir(paths.analyzerOutputDir, { recursive: true });
     await writeFile(
@@ -1199,16 +1754,75 @@ describe('HighlightWorkerService', () => {
       'timestamp_seconds\n',
     );
 
-    const timeline = await (service as any).buildVisualizationTimeline(
-      paths.analyzerOutputDir,
-      { durationSeconds: 0, momentCandidates: [] },
-    );
+    const timeline = await readLegacyTimeline(paths.analyzerOutputDir, 0);
 
     expect(timeline).toMatchObject({
       durationSeconds: 0,
       points: [],
     });
   });
+
+  it.each(['create', 'update', 'targeted'] as const)(
+    'keeps the existing publication and local result on a conflicting R2 %s',
+    async (mode) => {
+      const paths = await createTempPaths();
+      const { service, storageService, twitchService } = createService({
+        R2_ENDPOINT: 'https://example.invalid',
+        R2_ACCESS_KEY_ID: 'test',
+        R2_SECRET_ACCESS_KEY: 'test',
+        R2_BUCKET: 'test-bucket',
+        HIGHLIGHT_THUMBNAILS: 'false',
+      });
+      useTempPaths(service, paths);
+      const video = createVideo();
+      await writePrepared(paths);
+      await mkdir(paths.analyzerOutputDir, { recursive: true });
+      const saved = join(paths.analyzerOutputDir, video.id + '.json');
+      await writeFile(saved, 'unchanged');
+      twitchService.getAllArchiveVideosByLogin.mockResolvedValue([video]);
+      twitchService.getStreamByLogin.mockResolvedValue(null);
+      jest.spyOn(pipeline, 'runPipeline').mockImplementation(preparedReceipt);
+      const key = storageService.getAnalysisObjectKey(video.id);
+      const prior = JSON.stringify({
+        vodId: video.id,
+        durationSeconds: 18780,
+        momentCandidates: [],
+      });
+      const send = jest.fn().mockImplementation((command: MockS3Command) => {
+        if (command.input.Prefix)
+          return Promise.resolve({
+            IsTruncated: false,
+            Contents: mode === 'create' ? [] : [{ Key: key, ETag: '"listed"' }],
+          });
+        if (command.input.Body)
+          return Promise.reject(new Error('PreconditionFailed'));
+        return Promise.resolve({
+          ETag: '"read"',
+          Body: Readable.from([Buffer.from(prior)]),
+        });
+      });
+      (
+        storageService as unknown as { s3Client: { send: jest.Mock } }
+      ).s3Client = { send };
+      const report = await service.run({
+        mode: 'local-reanalyze-all',
+        ...(mode === 'targeted' ? { vodId: video.id } : {}),
+      });
+      expect(report.succeeded).toBe(0);
+      expect(report.failed[0]?.vodId).toBe(video.id);
+      const count = send.mock.calls.length;
+      // LIST+PUT for creation, GET+PUT for a targeted write, all three for replacement.
+      expect(count).toBe(mode === 'update' ? 3 : 2);
+      expect(getCommandInput(send, count - 1)).toMatchObject({
+        Key: key,
+        ...(mode === 'create'
+          ? { IfNoneMatch: '*' }
+          : { IfMatch: mode === 'targeted' ? '"read"' : '"listed"' }),
+      });
+      expect(await readFile(saved, 'utf8')).toBe('unchanged');
+      await expect(stat(saved + '.tmp')).rejects.toThrow();
+    },
+  );
 
   it('uploads finalized analysis to R2 when R2 is configured', async () => {
     const paths = await createTempPaths();
@@ -1239,77 +1853,7 @@ describe('HighlightWorkerService', () => {
     });
   });
 
-  it('generates distinct moment thumbnails before saving the result', async () => {
-    const paths = await createTempPaths();
-    const { service } = createService();
-    const vodTempDir = join(paths.tempRoot, '2845096588');
-    const videoPath = join(vodTempDir, 'video.mp4');
-    const calls: string[] = [];
-
-    await mkdir(vodTempDir, { recursive: true });
-    await mkdir(paths.analyzerOutputDir, { recursive: true });
-    await writeFile(videoPath, 'video');
-    jest
-      .spyOn(service as any, 'runCommand')
-      .mockImplementation((_command, args: string[]) => {
-        calls.push(args.join(' '));
-        return writeFile(args.at(-1) as string, 'webp');
-      });
-
-    await (service as any).generateAndStoreThumbnails(
-      '2845096588',
-      videoPath,
-      {
-        vodId: '2845096588',
-        momentCandidates: [
-          { timestampSeconds: 120.9 },
-          { timestampSeconds: 120.1 },
-          { timestampSeconds: 0.5 },
-        ],
-      },
-      paths.analyzerOutputDir,
-    );
-
-    expect(calls).toHaveLength(2);
-    await expect(
-      readFile(
-        join(paths.analyzerOutputDir, '2845096588', 'thumbnails', '0.webp'),
-        'utf8',
-      ),
-    ).resolves.toBe('webp');
-    await expect(
-      readFile(
-        join(paths.analyzerOutputDir, '2845096588', 'thumbnails', '120.webp'),
-        'utf8',
-      ),
-    ).resolves.toBe('webp');
-  });
-
-  it('does not save result JSON when thumbnail generation fails', async () => {
-    const paths = await createTempPaths();
-    const { service } = createService();
-    const finalPath = join(paths.analyzerOutputDir, '2845096588.json');
-
-    await mkdir(paths.analyzerOutputDir, { recursive: true });
-    await writeFile(
-      join(paths.analyzerOutputDir, 'highlights.json'),
-      JSON.stringify({
-        vodId: '2845096588',
-        momentCandidates: [{ timestampSeconds: 120 }],
-      }),
-    );
-
-    await expect(
-      service.finalizeAnalysisResult(
-        '2845096588',
-        paths.analyzerOutputDir,
-        () => Promise.reject(new Error('thumbnail failed')),
-      ),
-    ).rejects.toThrow('thumbnail failed');
-    await expect(stat(finalPath)).rejects.toThrow();
-  });
-
-  it('does not upload result JSON when thumbnail upload fails', async () => {
+  it('keeps the basic result when thumbnail upload fails on R2', async () => {
     const paths = await createTempPaths();
     const { service, storageService } = createService({
       R2_ENDPOINT: 'https://example.r2.cloudflarestorage.com',
@@ -1317,38 +1861,54 @@ describe('HighlightWorkerService', () => {
       R2_SECRET_ACCESS_KEY: 'test-secret-key',
       R2_BUCKET: 'test-bucket',
     });
-    const send = jest.fn().mockRejectedValue(new Error('thumbnail put failed'));
+    const send = jest
+      .fn()
+      .mockRejectedValueOnce(new Error('thumbnail failure'))
+      .mockResolvedValue({});
     (storageService as unknown as { s3Client: { send: jest.Mock } }).s3Client =
-      {
-        send,
-      };
-
+      { send };
     await mkdir(paths.analyzerOutputDir, { recursive: true });
     await writeFile(
       join(paths.analyzerOutputDir, 'highlights.json'),
-      JSON.stringify({
-        vodId: '2845096588',
-        momentCandidates: [{ timestampSeconds: 120 }],
-      }),
+      JSON.stringify({ vodId: '2845096588', momentCandidates: [] }),
     );
+    await service.finalizeAnalysisResult(
+      '2845096588',
+      paths.analyzerOutputDir,
+      async () => {
+        await storageService.putThumbnail(
+          '2845096588',
+          120,
+          Buffer.from('webp'),
+          paths.analyzerOutputDir,
+        );
+      },
+    );
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(getCommandInput(send, 1).Key).toBe(
+      'highlights/2845096588/result.json',
+    );
+  });
 
+  it('leaves the old local result intact when result publication fails', async () => {
+    const paths = await createTempPaths();
+    const { service, storageService } = createService();
+    jest.spyOn(storageService, 'isR2Enabled').mockReturnValue(true);
+    jest
+      .spyOn(storageService, 'putAnalysisJson')
+      .mockRejectedValue(new Error('upload failed'));
+    await mkdir(paths.analyzerOutputDir, { recursive: true });
+    const final = join(paths.analyzerOutputDir, '2845096588.json');
+    await writeFile(final, 'previous');
+    await writeFile(
+      join(paths.analyzerOutputDir, 'highlights.json'),
+      JSON.stringify({ vodId: '2845096588', momentCandidates: [] }),
+    );
     await expect(
-      service.finalizeAnalysisResult(
-        '2845096588',
-        paths.analyzerOutputDir,
-        () =>
-          storageService.putThumbnail(
-            '2845096588',
-            120,
-            Buffer.from('webp'),
-            paths.analyzerOutputDir,
-          ),
-      ),
-    ).rejects.toThrow('R2 thumbnail upload failed');
-    expect(send).toHaveBeenCalledTimes(1);
-    expect(getCommandInput(send, 0)).toMatchObject({
-      Key: 'highlights/2845096588/thumbnails/120.webp',
-    });
+      service.finalizeAnalysisResult('2845096588', paths.analyzerOutputDir),
+    ).rejects.toThrow('upload failed');
+    expect(await readFile(final, 'utf8')).toBe('previous');
+    await expect(stat(final + '.tmp')).rejects.toThrow();
   });
 
   it('reanalysis failure keeps the existing final JSON', async () => {
@@ -1361,12 +1921,9 @@ describe('HighlightWorkerService', () => {
       finalPath,
       JSON.stringify({ vodId: '2845096588', momentCandidates: ['old'] }),
     );
-    jest.spyOn(service as any, 'downloadVideo').mockResolvedValue(undefined);
-    jest.spyOn(service as any, 'downloadChat').mockResolvedValue(undefined);
     jest
-      .spyOn(service as any, 'runAnalyzer')
+      .spyOn(pipeline, 'runPipeline')
       .mockRejectedValue(new Error('reanalyze failed'));
-
     await expect(service.processVod(createVideo(), paths)).rejects.toThrow(
       'reanalyze failed',
     );
@@ -1380,15 +1937,15 @@ describe('HighlightWorkerService', () => {
     });
     useTempPaths(service, paths);
     twitchService.getAllArchiveVideosByLogin.mockResolvedValue([
-      createVideo({ id: 'vod-1', createdAt: '2026-08-15T00:00:00Z' }),
-      createVideo({ id: 'vod-2', createdAt: '2026-08-14T00:00:00Z' }),
-      createVideo({ id: 'vod-3', createdAt: '2026-08-13T00:00:00Z' }),
+      createVideo({ id: '301', createdAt: '2026-08-15T00:00:00Z' }),
+      createVideo({ id: '302', createdAt: '2026-08-14T00:00:00Z' }),
+      createVideo({ id: '303', createdAt: '2026-08-13T00:00:00Z' }),
     ]);
     twitchService.getStreamByLogin.mockResolvedValue(null);
     const processed: string[] = [];
     jest.spyOn(service, 'processVod').mockImplementation((video) => {
       processed.push(video.id);
-      if (video.id === 'vod-2') {
+      if (video.id === '302') {
         return Promise.reject(new Error('failed'));
       }
       return Promise.resolve({});
@@ -1396,8 +1953,8 @@ describe('HighlightWorkerService', () => {
 
     const summary = await service.run({ reanalyzeAll: true });
 
-    expect(processed).toEqual(['vod-1', 'vod-2', 'vod-3']);
-    expect(summary.failed).toEqual([{ vodId: 'vod-2', reason: 'failed' }]);
+    expect(processed).toEqual(['301', '302', '303']);
+    expect(summary.failed).toEqual([{ vodId: '302', reason: 'failed' }]);
   });
 
   it('deletes only obsolete numeric VOD JSON files', async () => {
@@ -1487,10 +2044,11 @@ describe('HighlightWorkerService', () => {
     });
     useTempPaths(service, paths);
     twitchService.getAllArchiveVideosByLogin.mockResolvedValue([
-      createVideo({ id: 'vod-1' }),
+      createVideo({ id: '301' }),
     ]);
     twitchService.getStreamByLogin.mockResolvedValue(null);
     jest.spyOn(service, 'syncObsoleteAnalysisJson').mockResolvedValue({
+      references: [],
       local: ['old.json'],
       obsolete: ['old.json'],
       deleted: [],
@@ -1558,15 +2116,15 @@ describe('HighlightWorkerService', () => {
     useTempPaths(service, paths);
     await mkdir(paths.analyzerOutputDir, { recursive: true });
     await writeFile(
-      join(paths.analyzerOutputDir, 'vod-1.json'),
+      join(paths.analyzerOutputDir, '301.json'),
       JSON.stringify({
-        vodId: 'vod-1',
+        vodId: '301',
         durationSeconds: 18780,
         momentCandidates: [],
       }),
     );
     twitchService.getAllArchiveVideosByLogin.mockResolvedValue([
-      createVideo({ id: 'vod-1' }),
+      createVideo({ id: '301' }),
     ]);
     twitchService.getStreamByLogin.mockResolvedValue(null);
 

@@ -1,4 +1,11 @@
-import { Controller, Get, Param, Query, Res, StreamableFile } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Param,
+  Query,
+  Res,
+  StreamableFile,
+} from '@nestjs/common';
 import type { Response } from 'express';
 import { HighlightsService } from './highlights.service';
 
@@ -13,6 +20,7 @@ export class HighlightsController {
     @Query('minAudioStars') minAudioStars?: string,
     @Query('minChatStars') minChatStars?: string,
     @Query('hasClips') hasClips?: string,
+    @Query('deferClips') deferClips?: string,
   ) {
     return this.highlightsService.getVodMoments(vodId, {
       sort: this.highlightsService.parseSort(sort),
@@ -25,6 +33,7 @@ export class HighlightsController {
         'minChatStars',
       ),
       hasClips: this.highlightsService.parseHasClips(hasClips),
+      deferClips: deferClips === '1',
     });
   }
 
@@ -50,7 +59,7 @@ export class HighlightsController {
     );
 
     response.setHeader('Content-Type', 'image/webp');
-    response.setHeader('Cache-Control', 'public, max-age=86400');
+    response.setHeader('Cache-Control', 'private, max-age=60, must-revalidate');
 
     return new StreamableFile(thumbnail);
   }

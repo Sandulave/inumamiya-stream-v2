@@ -1,54 +1,103 @@
+import {
+  ArchiveMonitor,
+  numericSetting,
+  pipelineMetrics,
+} from './archive-monitor';
+import {
+  bindPublication,
+  ArchiveIndexFailure,
+  failureCode,
+  atomic,
+  missingPublication,
+  parseTwitchDuration,
+  observeArchives,
+  type WorkOrder,
+  control,
+  setControl,
+} from './archive-database';
+import { runAdvanced } from './archive-advanced';
+import { ArchiveInventory } from './archive-inventory';
+import { attemptIndex, maintainFts, needsCatalog } from './archive-catalog';
+import { cachedChatContext } from './archive-chat-cues';
+import { maintainStoryIndex } from './archive-story-index';
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { spawn } from 'child_process';
-import { constants, Dirent } from 'fs';
-import { accessSync } from 'fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { constants, accessSync } from 'fs';
 import {
   access,
   mkdir,
   readFile,
-  readdir,
+  realpath,
+  lstat,
   rename,
-  rm,
+  utimes,
   stat,
   unlink,
   writeFile,
 } from 'fs/promises';
-import { dirname, join, resolve } from 'path';
+import { basename, dirname, join, relative, resolve } from 'path';
 import { AppTwitchVideo, TwitchService } from '../twitch/twitch.service';
-import { HighlightStorageService } from './highlight-storage.service';
+import { HighlightWorkerState } from './highlight-worker-state';
 import {
+  AnalysisRef,
+  HighlightStorageService,
+  PublicationConflict,
+  publicationGuard,
+  type PublicationGuard,
+} from './highlight-storage.service';
+import {
+  HighlightAnalysis,
   HighlightChapter,
   VisualizationTimeline,
 } from './highlight-analysis.types';
-import { HighlightChaptersService } from './highlight-chapters.service';
+import {
+  PipelineFailure,
+  PipelinePaths,
+  runPipeline,
+  type PreparedReceipt,
+} from './highlight-pipeline';
+import { readLegacyTimeline } from './highlight-legacy-timeline';
+import {
+  IncompleteAnalysisError,
+  validatePreparedAnalysis,
+} from './highlight-worker.validation';
+import { validateHighlightAnalysis } from './highlight-analysis.validation';
+import {
+  HighlightChaptersService,
+  normalizeChapterNodes,
+} from './highlight-chapters.service';
 
 const WORKER_LOGIN = 'inumamiya';
 const DEFAULT_LOCK_MAX_AGE_HOURS = 12;
-const MAX_TIMELINE_POINTS = 1800;
 // Twitch's archive duration and the media container can differ slightly.
 const DURATION_TOLERANCE_SECONDS = 60;
-
-class IncompleteAnalysisError extends Error {}
 
 export type HighlightWorkerMode =
   'server-incremental' | 'local-analyze-missing-all' | 'local-reanalyze-all';
 
-type WorkerOptions = {
+export type WorkerOptions = {
+  signal?: AbortSignal;
+  vodId?: string;
+  previewVodId?: string;
   maxVods?: number;
   dryRun?: boolean;
   mode?: HighlightWorkerMode;
   reanalyzeAll?: boolean;
+  scheduled?: boolean;
+  advanced?: boolean;
 };
 
 export type HighlightWorkerSummary = {
   mode: HighlightWorkerMode;
+  waiting?: string;
   twitchArchives: number;
   alreadyAnalyzed: number;
   target: number;
   succeeded: number;
   failed: { vodId: string; reason: string }[];
   skippedLive: number;
+  deferred: number;
   cleanupWarnings: { vodId: string; reason: string }[];
   obsoleteAnalysisJson: number;
   obsoleteDeleted: number;
@@ -57,31 +106,34 @@ export type HighlightWorkerSummary = {
 };
 
 type AnalysisJson = {
+  thumbnailSeconds?: number[];
   vodId?: unknown;
   momentCandidates?: unknown;
   durationSeconds?: unknown;
   visualizationTimeline?: VisualizationTimeline;
   chapters?: HighlightChapter[];
+  analysis?: unknown;
 };
+
+// Thumbnail generation and transfer are optional. An explicit stop or a
+// rejected publication check must still abort publication of the JSON.
+class PublicationStopped extends Error {}
 
 type BeforeSaveAnalysis = (analysis: AnalysisJson) => Promise<void>;
 
-type TimelineCsvRow = {
-  timestampSeconds: number;
-  audioDelta: number;
-  eventChatScore: number;
-  chatMessageCount10s: number;
-};
-
-type WorkerPaths = {
+type WorkerPaths = PipelinePaths & {
+  preview?: boolean;
+  guard?: PublicationGuard;
   workspaceRoot: string;
-  analyzerDir: string;
   analyzerOutputDir: string;
-  tempRoot: string;
 };
 
 @Injectable()
 export class HighlightWorkerService {
+  private monitor?: ArchiveMonitor;
+  private scheduled = false;
+  private activeLock?: { path: string; state: HighlightWorkerState };
+
   constructor(
     private readonly configService: ConfigService,
     private readonly twitchService: TwitchService,
@@ -90,7 +142,24 @@ export class HighlightWorkerService {
   ) {}
 
   async run(options: WorkerOptions = {}): Promise<HighlightWorkerSummary> {
-    const paths = this.resolvePaths();
+    if (
+      options.advanced &&
+      (!options.scheduled ||
+        options.dryRun ||
+        options.previewVodId ||
+        this.resolveMode(options) !== 'server-incremental')
+    )
+      throw new Error('Invalid advanced run');
+    if (
+      options.vodId !== undefined &&
+      (!/^\d+$/.test(options.vodId) ||
+        this.resolveMode(options) !== 'local-reanalyze-all' ||
+        options.previewVodId !== undefined)
+    ) {
+      throw new Error('Expected a single VOD id in reanalyze-all mode');
+    }
+    options.signal?.throwIfAborted();
+    const paths = { ...this.resolvePaths(), signal: options.signal };
     await mkdir(paths.tempRoot, { recursive: true });
 
     const lockPath = join(paths.tempRoot, '.worker.lock');
@@ -98,30 +167,126 @@ export class HighlightWorkerService {
 
     if (!lockAcquired) {
       console.warn('[Highlight Worker] 既にworkerが実行中のため終了します。');
-      return {
-        twitchArchives: 0,
-        mode: this.resolveMode(options),
-        alreadyAnalyzed: 0,
-        target: 0,
-        succeeded: 0,
-        failed: [{ vodId: 'worker-lock', reason: 'worker already running' }],
-        skippedLive: 0,
-        cleanupWarnings: [],
-        obsoleteAnalysisJson: 0,
-        obsoleteDeleted: 0,
-        obsoleteDeleteWarnings: [],
-        dryRun: Boolean(options.dryRun),
-      };
+      const result = this.summary(options, 0);
+      if (options.scheduled) return { ...result, waiting: 'worker_busy' };
+      result.failed.push({
+        vodId: 'worker-lock',
+        reason: 'worker already running',
+      });
+      return result;
     }
 
     const heartbeat = this.startLockHeartbeat(lockPath);
 
     try {
-      return await this.runUnlocked(paths, options);
+      if (options.previewVodId !== undefined) {
+        if (!/^\d+$/.test(options.previewVodId))
+          throw new Error('Invalid preview VOD id');
+        const output = join(paths.tempRoot, 'preview-v2');
+        await ensurePreviewIsolation(
+          output,
+          paths.analyzerOutputDir,
+          options.previewVodId,
+        );
+        const preview = new HighlightWorkerService(
+          this.configService,
+          this.twitchService,
+          HighlightStorageService.forPreview(output),
+          this.chaptersService,
+        );
+        console.log('[Highlight Worker] Preview only:', output);
+        return await preview.runUnlocked(
+          { ...paths, analyzerOutputDir: output, preview: true },
+          options,
+        );
+      }
+      if (options.dryRun) return await this.runUnlocked(paths, options);
+      const state = this.activeLock!.state;
+      state.recover();
+      this.scheduled = options.scheduled ?? false;
+      this.monitor = new ArchiveMonitor(
+        state.db,
+        paths.tempRoot,
+        options.advanced ? 'advanced' : this.scheduled ? 'scheduled' : 'manual',
+      );
+      let summary: HighlightWorkerSummary | undefined;
+      let failure: unknown;
+      try {
+        if (this.scheduled) {
+          let reason = await this.monitor.deferred(
+            this.configService,
+            options.advanced,
+          );
+          // An expired cache can itself cause low free space. Allow the
+          // bounded, ownership-checked prune under both worker and cache
+          // locks before deciding whether transfers are safe.
+          if (
+            reason === 'capacity' &&
+            !options.advanced &&
+            (await this.exists(join(paths.tempRoot, 'cache-v2')))
+          ) {
+            this.monitor.stage('pruning');
+            await runPipeline(this.configService, paths, 'prune');
+            setControl(state.db, 'prune', '0');
+            reason = await this.monitor.deferred(this.configService);
+          }
+          if (reason) {
+            summary = { ...this.summary(options, 0), waiting: reason };
+            console.log('[Highlight Worker] Waiting', reason);
+            return summary;
+          }
+        }
+        summary = options.advanced
+          ? await runAdvanced(
+              this.configService,
+              paths,
+              state.db,
+              this.monitor,
+              this.storageService,
+              this.twitchService,
+              this.summary(options, 0),
+            )
+          : await this.runUnlocked(paths, options);
+        return summary;
+      } catch (error) {
+        // A detached decoder may still hold the OS lock after its Node
+        // parent was killed. Idle maintenance can safely wait for the next tick.
+        if (this.scheduled && failureCode(error) === 'cache_busy') {
+          summary = { ...this.summary(options, 0), waiting: 'cache_busy' };
+          return summary;
+        }
+        failure = error;
+        throw error;
+      } finally {
+        await this.monitor.finish(summary, failure);
+      }
     } finally {
+      this.monitor = undefined;
+      this.scheduled = false;
       clearInterval(heartbeat);
       await this.releaseLock(lockPath);
     }
+  }
+
+  private summary(
+    options: WorkerOptions,
+    count: number,
+  ): HighlightWorkerSummary {
+    return {
+      mode: this.resolveMode(options),
+      twitchArchives: count,
+      alreadyAnalyzed: 0,
+      target: 0,
+      succeeded: 0,
+      failed: [],
+      skippedLive: 0,
+      deferred: 0,
+      cleanupWarnings: [],
+      obsoleteAnalysisJson: 0,
+      obsoleteDeleted: 0,
+      obsoleteDeleteWarnings: [],
+      dryRun: Boolean(options.dryRun),
+    };
   }
 
   private async runUnlocked(
@@ -141,41 +306,107 @@ export class HighlightWorkerService {
       this.twitchService.getAllArchiveVideosByLogin(WORKER_LOGIN),
       this.twitchService.getStreamByLogin(WORKER_LOGIN),
     ]);
+    options.signal?.throwIfAborted();
 
-    const summary: HighlightWorkerSummary = {
-      mode,
-      twitchArchives: videos.length,
-      alreadyAnalyzed: 0,
-      target: 0,
-      succeeded: 0,
-      failed: [],
-      skippedLive: 0,
-      cleanupWarnings: [],
-      obsoleteAnalysisJson: 0,
-      obsoleteDeleted: 0,
-      obsoleteDeleteWarnings: [],
-      dryRun: Boolean(options.dryRun),
-    };
+    if (
+      !Array.isArray(videos) ||
+      videos.some(
+        (v) =>
+          !v ||
+          typeof v.id !== 'string' ||
+          !/^\d{1,20}$/.test(v.id) ||
+          v.type !== 'archive' ||
+          !parseTwitchDuration(v.duration) ||
+          !Number.isFinite(Date.parse(v.createdAt)),
+      )
+    )
+      throw new Error('Invalid Twitch archive metadata');
+    const summary = this.summary(options, videos.length);
     const archiveIds = new Set(videos.map((video) => video.id));
-    const syncResult = await this.syncObsoleteAnalysisJson(
-      archiveIds,
-      paths.analyzerOutputDir,
-      Boolean(options.dryRun),
-    );
-    summary.obsoleteAnalysisJson = syncResult.obsolete.length;
-    summary.obsoleteDeleted = syncResult.deleted.length;
-    summary.obsoleteDeleteWarnings = syncResult.warnings;
-
-    if (videos.length === 0) {
-      console.log('Twitch archives: 0');
-      console.log('解析対象のアーカイブはありません。');
-      this.printSummary(summary);
-      return summary;
+    const selectedId = options.previewVodId ?? options.vodId;
+    const state = this.activeLock?.state;
+    const refs = new Map<string, AnalysisRef>();
+    if (state && !options.dryRun) {
+      const settle = this.scheduled
+        ? numericSetting(this.configService, 'SETTLE_SECONDS', 240, 30, 86400)
+        : 0;
+      observeArchives(state.db, videos, stream?.id, settle);
+      maintainFts(state.db);
+      if (this.scheduled && !stream && !selectedId)
+        await maintainStoryIndex(state.db, paths.tempRoot);
+      if (this.scheduled && control(state.db, 'prune') === '1') {
+        await runPipeline(this.configService, paths, 'prune');
+        setControl(state.db, 'prune', '0');
+      }
     }
-
+    const orders = state?.orders() ?? new Map<string, WorkOrder>();
+    this.monitor?.stage('listing');
+    const inventory =
+      state &&
+      this.scheduled &&
+      !options.dryRun &&
+      !stream &&
+      !selectedId &&
+      this.storageService.isR2Enabled()
+        ? ArchiveInventory.forScheduledR2(this.configService, state, videos)
+        : null;
+    const idle = inventory?.reusable(orders) ?? false;
+    if (idle)
+      console.log('[Highlight Worker] Verified idle R2 inventory reused');
+    if (selectedId) {
+      if (!archiveIds.has(selectedId)) {
+        throw new Error('Requested VOD is not in the current archive list');
+      }
+    } else if (!idle) {
+      // Do not reuse an old inventory after a failed refresh.
+      if (state && !options.dryRun) ArchiveInventory.invalidate(state);
+      const syncResult = await this.syncObsoleteAnalysisJson(
+        archiveIds,
+        paths.analyzerOutputDir,
+        Boolean(options.dryRun) ||
+          this.scheduled ||
+          this.configService.get<string>('HIGHLIGHT_DELETE_OBSOLETE') !==
+            'true',
+      );
+      summary.obsoleteAnalysisJson = syncResult.obsolete.length;
+      summary.obsoleteDeleted = syncResult.deleted.length;
+      summary.obsoleteDeleteWarnings = syncResult.warnings;
+      for (const ref of syncResult.references) refs.set(ref.vodId, ref);
+      if (state && !options.dryRun) {
+        // Some legacy files predate the first successful Twitch sync. Remember
+        // only explicitly observed storage ids, never infer expiry from no DB row.
+        atomic(state.db, () => {
+          for (const id of refs.keys())
+            if (
+              !archiveIds.has(id) &&
+              control(state.db, 'expired:' + id) !== '1'
+            )
+              setControl(state.db, 'expired:' + id, '1');
+        });
+        if (this.storageService.isR2Enabled()) {
+          for (const [id, order] of orders)
+            if (order.completedAt && !refs.has(id))
+              missingPublication(state.db, id);
+          inventory?.remember(refs);
+        }
+      }
+      if (!options.dryRun && archiveIds.size && !this.scheduled)
+        state?.retain(archiveIds);
+    }
     const targetVideos: AppTwitchVideo[] = [];
+    const retries = new Set<string>();
+    const completedRequests = new Set<string>();
+    const seen = new Set<string>();
 
     for (const video of videos) {
+      options.signal?.throwIfAborted();
+      if (selectedId && video.id !== selectedId) continue;
+      if (seen.has(video.id)) continue;
+      seen.add(video.id);
+      if (idle) {
+        summary.alreadyAnalyzed++;
+        continue;
+      }
       if (this.isCurrentLiveVod(video, stream?.id)) {
         summary.skippedLive += 1;
         console.warn(
@@ -184,66 +415,356 @@ export class HighlightWorkerService {
         continue;
       }
 
-      const isComplete = await this.isAnalysisComplete(
-        video.id,
-        paths.analyzerOutputDir,
-        parseTwitchDuration(video.duration),
-      );
-
-      if (isComplete) {
-        summary.alreadyAnalyzed += 1;
-      }
-
-      if (!isLocalReanalyzeAll && isComplete) {
+      if (selectedId) {
+        if (options.vodId) {
+          // A targeted rerun bypasses the storage listing. Check the object
+          // before spending bandwidth or replacing an unreadable result.
+          const remote = this.storageService.isR2Enabled();
+          const revision = remote
+            ? await this.storageService.getR2Revision(video.id)
+            : null;
+          if (revision)
+            refs.set(video.id, {
+              vodId: video.id,
+              ref: this.storageService.getAnalysisObjectKey(video.id),
+              etag: revision.etag,
+            });
+          const previous = remote
+            ? revision?.analysis
+            : await this.storageService.getAnalysis(
+                video.id,
+                paths.analyzerOutputDir,
+              );
+          if (previous) validateStoredResult(previous);
+          else if (state && !options.dryRun)
+            missingPublication(state.db, video.id);
+        }
+        targetVideos.push(video);
         continue;
       }
 
+      const order = orders.get(video.id);
+      if (options.scheduled && !order?.ready) {
+        summary.deferred++;
+        continue;
+      }
+      const request = this.scheduled ? order?.request : null;
+      if (request === 'preview') {
+        targetVideos.push(video);
+        continue;
+      }
+      const ref = refs.get(video.id);
+      const job = state?.get(video.id, video.duration);
+      const expected = parseTwitchDuration(video.duration);
+      const conflict =
+        order?.failure === 'publication_conflict' && request !== 'retry';
+      const held =
+        mode === 'server-incremental' &&
+        (conflict ||
+          job?.stage === 'blocked' ||
+          (job?.stage === 'failed' && job.retryAt > Date.now()));
+      let verificationAttempt = 0;
+      if (held) {
+        // A hold forbids writing. It need not prevent a read-only recovery
+        // when an external publisher restores a result or the admin asks.
+        const refresh = state?.pendingVerification(video.id);
+        const replacement =
+          ref?.etag &&
+          ref.etag !== job?.etag &&
+          (conflict || job?.stage === 'blocked' || !order?.completedAt);
+        if (!ref || (refresh == null && !replacement)) {
+          summary.deferred++;
+          continue;
+        }
+        verificationAttempt = replacement ? 0 : (refresh ?? 0);
+      }
+      // Reuse only validated objects from this exact archive version. A changed
+      // ETag, changed Twitch duration, or missing ETag requires fresh validation.
+      const verified = Boolean(
+        ref?.etag &&
+        job?.stage === 'verified' &&
+        job.etag === ref.etag &&
+        (!state || options.dryRun || !needsCatalog(state.db, video.id)),
+      );
+      let isComplete = verified;
+      if (!verified && (ref || !this.storageService.isR2Enabled())) {
+        try {
+          isComplete =
+            ref?.localCoverage &&
+            expected &&
+            (!this.monitor || !state || !order)
+              ? coversDurations(
+                  ref.localCoverage.durationSeconds,
+                  ref.localCoverage.timelineSeconds,
+                  expected,
+                )
+              : await this.isAnalysisComplete(
+                  video.id,
+                  paths.analyzerOutputDir,
+                  expected,
+                );
+          if (this.monitor && state && !options.dryRun && order) {
+            if (isComplete && control(state.db, 'indexError:' + video.id))
+              throw new ArchiveIndexFailure('Archive index unavailable');
+            if (!isComplete && order.completedAt)
+              missingPublication(state.db, video.id);
+            if (held && !isComplete)
+              setControl(state.db, 'indexError:' + video.id, '1');
+          }
+        } catch (error) {
+          if (!options.dryRun && state && order?.completedAt)
+            setControl(state.db, 'indexError:' + video.id, '1');
+          if (!options.dryRun && !held)
+            state?.record(
+              video.id,
+              video.duration,
+              'failed',
+              ref?.etag ?? null,
+              error instanceof IncompleteAnalysisError
+                ? 'integrity'
+                : error instanceof ArchiveIndexFailure
+                  ? 'index_failed'
+                  : 'storage',
+            );
+          if (held && !options.dryRun && job?.stage === 'blocked')
+            state?.failedVerification(
+              video.id,
+              ref?.etag ?? null,
+              verificationAttempt,
+            );
+          // A failed read is not proof the object is missing. Preserve it and
+          // let other VODs proceed instead of blocking every future run.
+          summary.failed.push({
+            vodId: video.id,
+            reason: this.scheduled
+              ? failureCode(error)
+              : formatErrorReason(error),
+          });
+          continue;
+        }
+      }
+      if (held) {
+        if (isComplete) summary.alreadyAnalyzed++;
+        else summary.deferred++;
+        if (!options.dryRun && state && job?.stage === 'blocked') {
+          if (isComplete && !conflict)
+            state.record(
+              video.id,
+              video.duration,
+              'verified',
+              ref?.etag ?? null,
+            );
+          else
+            state.record(
+              video.id,
+              video.duration,
+              'blocked',
+              ref?.etag ?? null,
+              order?.failure ?? null,
+            );
+        } else if (
+          isComplete &&
+          !options.dryRun &&
+          state &&
+          !conflict &&
+          !request
+        ) {
+          state.record(video.id, video.duration, 'verified', ref?.etag ?? null);
+        }
+        continue;
+      }
+      if (isComplete) {
+        summary.alreadyAnalyzed += 1;
+        if (request) completedRequests.add(video.id);
+        if (!options.dryRun && !verified && !request && ref?.etag) {
+          state?.record(video.id, video.duration, 'verified', ref.etag);
+        }
+        if (!options.dryRun && state && !order?.completedAt)
+          state.db
+            .prepare(
+              "UPDATE archives SET completedAt=?,version=COALESCE(version,'legacy') WHERE vodId=?",
+            )
+            .run(Date.now(), video.id);
+        if (
+          !isLocalReanalyzeAll &&
+          request !== 'reanalyze' &&
+          request !== 'retry'
+        ) {
+          if (request === 'analyze') state?.acknowledge(video.id, order);
+          continue;
+        }
+      }
+
+      if (mode === 'server-incremental' && job?.stage === 'failed')
+        retries.add(video.id);
       targetVideos.push(video);
     }
 
+    // Prefer a recent VOD, but regularly rescue the oldest still available
+    // backlog entry first. Retention varies, so never invent an expiry date.
+    const turn = state ? Number(control(state.db, 'basicTurn') ?? 0) % 4 : 0;
+    const oldestFirst = this.scheduled && turn === 3;
     const sortedTargets = targetVideos.sort(
       (a, b) =>
-        new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+        (this.scheduled
+          ? Number(Boolean(orders.get(b.id)?.request)) -
+              Number(Boolean(orders.get(a.id)?.request)) ||
+            (orders.get(b.id)?.priority ?? 0) -
+              (orders.get(a.id)?.priority ?? 0)
+          : 0) ||
+        Number(retries.has(a.id)) - Number(retries.has(b.id)) ||
+        (oldestFirst ? -1 : 1) *
+          (new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()),
     );
     const limitedTargets =
       maxVods === undefined ? sortedTargets : sortedTargets.slice(0, maxVods);
 
     summary.target = limitedTargets.length;
 
-    console.log(`Archive count: ${summary.twitchArchives}`);
     console.log(`Twitch archives: ${summary.twitchArchives}`);
-    console.log(`Already analyzed: ${summary.alreadyAnalyzed}`);
-    console.log(
-      isLocalReanalyzeAll
-        ? `Reanalysis target: ${sortedTargets.length}`
-        : `Unanalyzed: ${sortedTargets.length}`,
-    );
-    if (maxVods !== undefined) {
-      console.log(`Target limited by --max-vods/env: ${summary.target}`);
+    if (selectedId) {
+      console.log(
+        options.previewVodId ? 'Preview VOD' : 'Reanalysis VOD',
+        selectedId,
+      );
+    } else {
+      console.log(`Already analyzed: ${summary.alreadyAnalyzed}`);
+      console.log(
+        isLocalReanalyzeAll
+          ? `Reanalysis target: ${sortedTargets.length}`
+          : `Unanalyzed: ${sortedTargets.length}`,
+      );
+      if (maxVods !== undefined && sortedTargets.length > maxVods) {
+        console.log(`Limited to ${summary.target} archive(s) this run`);
+      }
     }
 
     if (limitedTargets.length === 0) {
-      if (isLocalReanalyzeAll) {
+      // prepare already prunes under the cache lock. Idle runs still enforce TTL.
+      if (
+        !options.dryRun &&
+        !selectedId &&
+        (await this.exists(join(paths.tempRoot, 'cache-v2')))
+      ) {
+        await runPipeline(this.configService, paths, 'prune');
+      }
+      if (selectedId || isLocalReanalyzeAll) {
         console.log('解析対象のアーカイブはありません。');
       } else {
         console.log('New unanalyzed archive: 0');
         console.log('No analysis required.');
       }
-      this.printSummary(summary);
+      this.printSummary(summary, options);
       return summary;
     }
 
     if (options.dryRun) {
       this.printDryRunTargets(limitedTargets);
-      this.printSummary(summary);
+      this.printSummary(summary, options);
       return summary;
     }
 
     for (const [index, video] of limitedTargets.entries()) {
+      options.signal?.throwIfAborted();
       console.log('');
       console.log(`[${index + 1}/${limitedTargets.length}]`);
+      const order = this.scheduled ? orders.get(video.id) : undefined;
+      if (this.scheduled && this.monitor?.paused()) {
+        summary.waiting = 'paused';
+        break;
+      }
+      if (order?.request === 'preview' && state) {
+        this.monitor?.stage('preview', video.id);
+        state.db
+          .prepare("UPDATE archives SET previewError='running' WHERE vodId=?")
+          .run(video.id);
+        const previewStarted = Date.now();
+        try {
+          const output = join(paths.tempRoot, 'preview-v2');
+          await ensurePreviewIsolation(
+            output,
+            paths.analyzerOutputDir,
+            video.id,
+          );
+          const service = new HighlightWorkerService(
+            this.configService,
+            this.twitchService,
+            HighlightStorageService.forPreview(output),
+            this.chaptersService,
+          );
+          const preview = await service.processVod(video, {
+            ...paths,
+            preview: true,
+            analyzerOutputDir: output,
+          });
+          atomic(state.db, () => {
+            state.db
+              .prepare(
+                'UPDATE archives SET previewAt=?,previewError=NULL WHERE vodId=?',
+              )
+              .run(previewStarted, video.id);
+            setControl(
+              state.db,
+              'previewHash:' + video.id,
+              preview.previewHash ?? '',
+            );
+          });
+          summary.succeeded++;
+        } catch (error) {
+          if (failureCode(error) === 'cache_busy') {
+            summary.waiting = 'cache_busy';
+            state.db
+              .prepare('UPDATE archives SET previewError=NULL WHERE vodId=?')
+              .run(video.id);
+            break;
+          }
+          state.db
+            .prepare('UPDATE archives SET previewError=? WHERE vodId=?')
+            .run(failureCode(error), video.id);
+          summary.failed.push({ vodId: video.id, reason: failureCode(error) });
+          options.signal?.throwIfAborted();
+        } finally {
+          if (summary.waiting !== 'cache_busy')
+            state.acknowledge(video.id, order);
+        }
+        continue;
+      }
       try {
-        const result = await this.processVod(video, paths);
+        this.monitor?.stage('preparing', video.id);
+        if (
+          this.scheduled &&
+          state &&
+          (!order?.request || order.request === 'analyze')
+        ) {
+          // Idle ticks, previews and the independent advanced timer do not
+          // count as progress through the basic backlog.
+          setControl(state.db, 'basicTurn', String((turn + 1) % 4));
+        }
+        const ref = refs.get(video.id);
+        const guard = this.storageService.isR2Enabled()
+          ? publicationGuard(ref)
+          : undefined;
+        if (
+          guard &&
+          state &&
+          order &&
+          (order.request === 'retry' || order.request === 'reanalyze') &&
+          !bindPublication(
+            state.db,
+            video.id,
+            order.requestedAt,
+            order.durationSeconds,
+            guard.expectedEtag,
+            completedRequests.has(video.id),
+          )
+        ) {
+          throw new PublicationConflict();
+        }
+        state?.record(video.id, video.duration, 'preparing', ref?.etag ?? null);
+        const guarded = guard ? { ...paths, guard } : paths;
+        const result = await this.processVod(video, guarded);
+        state?.record(video.id, video.duration, 'published');
+        state?.acknowledge(video.id, order);
         summary.succeeded += 1;
 
         if (result.cleanupWarning) {
@@ -253,113 +774,164 @@ export class HighlightWorkerService {
           });
         }
       } catch (error) {
+        if (error instanceof PublicationConflict) {
+          state?.publicationConflict(video.id, video.duration);
+          summary.failed.push({
+            vodId: video.id,
+            reason: 'publication_conflict',
+          });
+          continue;
+        }
+        options.signal?.throwIfAborted();
+        if (
+          this.scheduled &&
+          (this.monitor?.paused() || failureCode(error) === 'cache_busy')
+        ) {
+          state?.record(video.id, video.duration, 'paused');
+          summary.waiting = this.monitor?.paused() ? 'paused' : 'cache_busy';
+          break;
+        }
+        state?.record(
+          video.id,
+          video.duration,
+          'failed',
+          refs.get(video.id)?.etag ?? null,
+          failureCode(error),
+        );
+        if (this.scheduled && failureCode(error) === 'rate_limited')
+          throw error;
         summary.failed.push({
           vodId: video.id,
-          reason: formatErrorReason(error),
+          reason: this.scheduled
+            ? failureCode(error)
+            : formatErrorReason(error),
         });
         console.error(
-          `[Highlight Worker] VOD ${video.id} failed: ${formatErrorReason(error)}`,
+          `[Highlight Worker] VOD ${video.id} failed: ${failureCode(error)}`,
         );
       }
     }
 
-    this.printSummary(summary);
+    this.printSummary(summary, options);
     return summary;
   }
 
   async processVod(
     video: AppTwitchVideo,
     paths: WorkerPaths,
-  ): Promise<{ cleanupWarning?: string }> {
-    const vodTempDir = join(paths.tempRoot, video.id);
-    const videoPath = join(vodTempDir, 'video.mp4');
-    const chatPath = join(vodTempDir, 'chat.json');
-    const downloadsPath = join(vodTempDir, 'downloads.json');
-    const expectedDurationSeconds = parseTwitchDuration(video.duration);
-
-    await mkdir(vodTempDir, { recursive: true });
-    console.log('');
-    console.log(`[Highlight Worker] VOD: ${video.id}`);
-    console.log(`[Highlight Worker] Title: ${video.title}`);
-    console.log(`[Highlight Worker] Created: ${video.createdAt}`);
-    console.log('[Highlight Worker] 未解析VODを検出しました。');
-
-    try {
-      const downloads = await this.readJsonIfValid(downloadsPath);
-      const canReuseDownloads =
-        downloads?.vodId === video.id &&
-        expectedDurationSeconds !== undefined &&
-        downloads.durationSeconds === expectedDurationSeconds &&
-        (await this.hasNonEmptyFile(videoPath)) &&
-        (await this.hasValidJsonFile(chatPath));
-
-      if (canReuseDownloads) {
-        console.log('[Highlight Worker] [1/4] 取得完了を確認済みのVOD動画とChatを再利用します。');
-      } else {
-        // A nonempty MP4 or valid JSON alone may be a partial download. Invalidate
-        // the pair together, including downloads from when the VOD was shorter.
-        await this.clearDownloads(downloadsPath, videoPath, chatPath);
-        console.log('[Highlight Worker] [1/4] VODをダウンロードしています...');
-        await this.downloadVideo(video.id, videoPath);
-        console.log('[Highlight Worker] [2/4] Chatをダウンロードしています...');
-        await this.downloadChat(video.id, chatPath);
-        await writeFile(
-          downloadsPath,
-          JSON.stringify({ vodId: video.id, durationSeconds: expectedDurationSeconds }),
-        );
-      }
-
-      console.log('[Highlight Worker] [3/4] 解析しています...');
-      try {
-        await this.runAnalyzer(video.id, videoPath, chatPath, paths.analyzerDir);
-      } catch (error) {
-        // Decode errors can reveal a corrupt download even after the downloader
-        // exited successfully. Keep diagnostics, but force a fresh pair next run.
-        await unlink(downloadsPath).catch((unlinkError: unknown) => {
-          if (!isNodeError(unlinkError) || unlinkError.code !== 'ENOENT') throw unlinkError;
-        });
-        throw error;
-      }
-
-      console.log('[Highlight Worker] [4/6] timelineを生成しています...');
-      console.log('[Highlight Worker] [5/6] サムネイルを生成しています...');
-      console.log('[Highlight Worker] [6/6] 解析結果を保存しています...');
-      const finalPath = await this.finalizeAnalysisResult(
-        video.id,
-        paths.analyzerOutputDir,
-        (analysis) =>
-          this.generateAndStoreThumbnails(
-            video.id,
-            videoPath,
-            analysis,
-            paths.analyzerOutputDir,
-          ),
-        expectedDurationSeconds,
-      );
-
-      try {
-        await rm(vodTempDir, { recursive: true, force: true });
-      } catch (error) {
-        const cleanupWarning = `[cleanup] 一時ファイルの削除に失敗しました: ${formatErrorReason(error)}`;
-        console.warn(`[Highlight Worker] ${cleanupWarning}`);
-        console.log(`[Highlight Worker] 解析完了: ${finalPath}`);
-        return { cleanupWarning };
-      }
-
-      console.log(`[Highlight Worker] 解析完了: ${finalPath}`);
-      console.log('[Highlight Worker] 一時ファイルを削除しました。');
-      return {};
-    } catch (error) {
-      if (error instanceof IncompleteAnalysisError) {
-        await this.clearDownloads(downloadsPath, videoPath, chatPath);
-        console.error('[Highlight Worker] 全編に満たない動画とChatを破棄しました。次回は再取得します。');
-        throw error;
-      }
-      console.error(
-        '[Highlight Worker] 解析に失敗したため一時ファイルを残しました。',
-      );
-      throw error;
+  ): Promise<{ cleanupWarning?: string; previewHash?: string }> {
+    const duration = parseTwitchDuration(video.duration);
+    if (!/^\d+$/.test(video.id) || !duration || video.type !== 'archive') {
+      throw new Error('Invalid archive metadata');
     }
+    const directory = join(paths.tempRoot, 'cache-v2', video.id);
+    const source = join(directory, paths.preview ? 'result-preview' : 'result');
+    const runId = randomBytes(16).toString('hex');
+    const args = [
+      '--vod-id',
+      video.id,
+      '--duration-seconds',
+      String(duration),
+      '--run-id',
+      runId,
+    ];
+    const start = performance.now();
+    console.log('[Highlight Worker] VOD', video.id, video.createdAt);
+    const receipt = await runPipeline(this.configService, paths, 'prepare', [
+      ...args,
+      ...(paths.preview ? ['--preview'] : []),
+      ...(this.scheduled &&
+      (this.activeLock?.state.get(video.id, video.duration)?.attempts ?? 0) >= 2
+        ? ['--allow-missing-chat']
+        : []),
+      '--created-at',
+      video.createdAt,
+      ...(video.streamId ? ['--stream-id', video.streamId] : []),
+    ]);
+    paths.signal?.throwIfAborted();
+    if (!receipt) throw new PipelineFailure('prepare', 30);
+    this.monitor?.stage('finalizing', video.id);
+    this.activeLock?.state.record(video.id, video.duration, 'finalizing');
+    const prepared = performance.now();
+    let thumbnailsMs = 0;
+    const confirm = paths.preview
+      ? undefined
+      : async () => {
+          this.monitor?.stage('confirming', video.id);
+          this.checkStop(paths);
+          if (!(await this.twitchService.confirmArchive(video)))
+            throw new Error('Twitch archive metadata changed');
+          this.checkStop(paths);
+          this.monitor?.stage('publishing', video.id);
+        };
+    let previewHash: string | undefined;
+    const finalPath = await this.finalizeAnalysisResult(
+      video.id,
+      paths.analyzerOutputDir,
+      async (analysis) => {
+        const before = performance.now();
+        try {
+          await this.storeThumbnails(video.id, paths, args, analysis, confirm);
+        } finally {
+          if (paths.preview)
+            previewHash = createHash('sha256')
+              .update(JSON.stringify(analysis))
+              .digest('hex');
+          thumbnailsMs = performance.now() - before;
+        }
+      },
+      duration,
+      source,
+      paths.signal,
+      confirm,
+      paths.guard,
+      receipt,
+    );
+    const finished = performance.now();
+    const times = {
+      prepareMs: Math.round(prepared - start),
+      thumbnailsMs: Math.round(thumbnailsMs),
+      finalizeMs: Math.round(finished - prepared - thumbnailsMs),
+      totalMs: Math.round(finished - start),
+    };
+    console.log('[Highlight Worker] completed', finalPath, times);
+    if (this.activeLock) {
+      const report = await pipelineMetrics(
+        directory,
+        runId,
+        times,
+        receipt.progress,
+      );
+      // indexPublished already binds (or invalidates) the supplement for
+      // this exact snapshot. Rewriting basic timings must not send a valid
+      // transcript back to the queue or undo an operator's retry request.
+      const db = this.activeLock.state.db;
+      atomic(db, () => {
+        db.prepare(
+          'UPDATE archives SET completedAt=?,version=?,partial=?,metrics=? WHERE vodId=?',
+        ).run(
+          Date.now(),
+          report.version,
+          Number(report.partial),
+          report.metrics,
+          video.id,
+        );
+        // A fresh preparation can supply a previously missing local input.
+        // Hide unrelated metrics if the new index could not yet be bound.
+        db.prepare(
+          `UPDATE archives SET advanced=NULL,advancedAttempts=0,advancedRetryAt=0,
+          advancedError=NULL,advancedMetrics=NULL WHERE vodId=? AND
+          (advanced='skipped' OR EXISTS(SELECT 1 FROM controls WHERE name='indexError:'||archives.vodId))`,
+        ).run(video.id);
+      });
+    }
+    return previewHash ? { previewHash } : {};
+  }
+
+  private checkStop(paths: WorkerPaths) {
+    paths.signal?.throwIfAborted();
+    if (this.scheduled && this.monitor?.paused())
+      throw new PublicationStopped('Worker interrupted by pause');
   }
 
   async isAnalysisComplete(
@@ -371,14 +943,20 @@ export class HighlightWorkerService {
       return this.storageService.hasAnalysis(vodId, analyzerOutputDir);
     }
 
-    let analysis: AnalysisJson | null;
-    try {
-      analysis = await this.storageService.getAnalysis(vodId, analyzerOutputDir);
-    } catch (error) {
-      if (this.storageService.isR2Enabled()) throw error;
+    const analysis = await this.storageService.getAnalysis(
+      vodId,
+      analyzerOutputDir,
+    );
+    if (!analysis) {
+      if (this.monitor && this.activeLock)
+        missingPublication(this.activeLock.state.db, vodId);
       return false;
     }
-    if (!analysis) return false;
+    if (
+      validateStoredResult(analysis) &&
+      analysis.durationSeconds !== expectedDurationSeconds
+    )
+      return false;
 
     if (!coversArchiveDuration(analysis, expectedDurationSeconds)) {
       console.warn(
@@ -387,6 +965,12 @@ export class HighlightWorkerService {
       );
       return false;
     }
+    if (this.monitor && this.activeLock)
+      attemptIndex(
+        this.activeLock.state.db,
+        analysis,
+        await cachedChatContext(this.resolvePaths().tempRoot, analysis),
+      );
     return true;
   }
 
@@ -395,9 +979,19 @@ export class HighlightWorkerService {
     analyzerOutputDir = this.resolvePaths().analyzerOutputDir,
     beforeSave?: BeforeSaveAnalysis,
     expectedDurationSeconds?: number,
+    sourceDirectory = analyzerOutputDir,
+    signal?: AbortSignal,
+    beforePublish?: () => Promise<void>,
+    guard?: PublicationGuard,
+    receipt?: PreparedReceipt,
   ): Promise<string> {
-    const highlightsPath = join(analyzerOutputDir, 'highlights.json');
-    const parsed = await this.readJsonIfValid(highlightsPath);
+    const prepared = sourceDirectory !== analyzerOutputDir;
+    if (prepared && !receipt) throw new PipelineFailure('prepare', 30);
+    const highlightsPath = join(sourceDirectory, 'highlights.json');
+    const parsed = await this.readJsonIfValid(
+      highlightsPath,
+      receipt?.highlightsSha256,
+    );
 
     if (!parsed) {
       throw new Error(
@@ -427,48 +1021,153 @@ export class HighlightWorkerService {
       );
     }
 
-    parsed.visualizationTimeline = await this.buildVisualizationTimeline(
-      analyzerOutputDir,
+    const validated = validateHighlightAnalysis(parsed, highlightsPath, vodId);
+    if (prepared && this.storageService.isR2Enabled() && !guard)
+      throw new Error('Refusing an unguarded R2 publication');
+    // If-None-Match protects absence even if a different writer publishes
+    // after LIST. A missing object needs no separate chapter/signal read.
+    let previous: HighlightAnalysis | null | undefined =
+      guard?.expectedEtag === null ? null : undefined;
+    if (prepared) {
+      // The analyzer cannot vouch for storage. Only include keys observed
+      // in the destination or written successfully during this publication.
+      delete parsed.thumbnailSeconds;
+      const missing = validatePreparedAnalysis(
+        validated,
+        expectedDurationSeconds,
+      );
+      if (missing.length && previous === undefined) {
+        // Never replace a richer existing result with a single-signal run.
+        previous = await this.storageService.getAnalysis(
+          vodId,
+          analyzerOutputDir,
+        );
+        if (previous) {
+          const prior = isRecord(previous.analysis)
+            ? previous.analysis.sources
+            : undefined;
+          for (const signal of missing) {
+            const old = isRecord(prior) ? prior[signal] : undefined;
+            if (!isRecord(old) || old.status !== 'missing') {
+              throw new IncompleteAnalysisError(
+                'Will not overwrite existing signals with a partial result',
+              );
+            }
+          }
+        }
+      }
+    } else if (!parsed.visualizationTimeline) {
+      parsed.visualizationTimeline = await readLegacyTimeline(
+        sourceDirectory,
+        parsed.durationSeconds,
+      );
+    }
+    parsed.chapters = await this.getOptionalChapters(
+      vodId,
       parsed,
+      sourceDirectory,
+      receipt?.chaptersSha256,
     );
-    parsed.chapters = await this.getOptionalChapters(vodId, parsed);
-
+    if (prepared && !parsed.chapters?.length) {
+      if (previous === undefined) {
+        previous = await this.storageService.getAnalysis(
+          vodId,
+          analyzerOutputDir,
+        );
+      }
+      if (
+        previous?.chapters?.length &&
+        typeof previous.durationSeconds === 'number' &&
+        expectedDurationSeconds !== undefined &&
+        Math.abs(previous.durationSeconds - expectedDurationSeconds) <= 1 &&
+        previous.chapters.every(
+          (chapter) => chapter.endSeconds <= expectedDurationSeconds + 1,
+        )
+      ) {
+        parsed.chapters = previous.chapters;
+      }
+    }
+    signal?.throwIfAborted();
     if (beforeSave) {
-      await beforeSave(parsed);
+      try {
+        await beforeSave(parsed);
+      } catch (error) {
+        signal?.throwIfAborted();
+        if (failureCode(error) === 'cache_busy') throw error;
+        if (error instanceof PublicationStopped)
+          throw error.cause instanceof Error ? error.cause : error;
+        console.warn(
+          '[Highlight Worker] Optional thumbnails unavailable:',
+          failureCode(error),
+        );
+      }
     }
 
-    const finalPath = join(analyzerOutputDir, `${vodId}.json`);
-    const tempFinalPath = join(analyzerOutputDir, `${vodId}.json.tmp`);
-    const raw = JSON.stringify(parsed, null, 2);
-
-    await writeFile(tempFinalPath, raw);
-    await rename(tempFinalPath, finalPath);
-
-    if (this.storageService.isR2Enabled()) {
-      return this.storageService.putAnalysisJson(vodId, raw, analyzerOutputDir);
-    }
-
-    return finalPath;
-  }
-
-  private async clearDownloads(...filePaths: string[]): Promise<void> {
-    for (const filePath of filePaths) {
-      await unlink(filePath).catch((error: unknown) => {
-        if (!isNodeError(error) || error.code !== 'ENOENT') throw error;
-      });
+    signal?.throwIfAborted();
+    await mkdir(analyzerOutputDir, { recursive: true });
+    const context =
+      prepared && this.monitor && this.activeLock
+        ? await cachedChatContext(this.resolvePaths().tempRoot, validated)
+        : undefined;
+    signal?.throwIfAborted();
+    const finalPath = join(analyzerOutputDir, vodId + '.json');
+    const pending = finalPath + '.tmp';
+    const raw = JSON.stringify(parsed);
+    try {
+      await writeFile(pending, raw);
+      signal?.throwIfAborted();
+      const confirm = async () => {
+        signal?.throwIfAborted();
+        await beforePublish?.();
+        signal?.throwIfAborted();
+      };
+      let ref = finalPath;
+      if (this.storageService.isR2Enabled()) {
+        ref = await this.storageService.putAnalysisJson(
+          vodId,
+          raw,
+          analyzerOutputDir,
+          guard,
+          confirm,
+        );
+      } else {
+        await confirm();
+      }
+      await rename(pending, finalPath);
+      if (prepared && this.monitor && this.activeLock) {
+        attemptIndex(
+          this.activeLock.state.db,
+          {
+            ...validated,
+            chapters: parsed.chapters,
+            thumbnailSeconds: parsed.thumbnailSeconds,
+          },
+          context,
+        );
+      }
+      return ref;
+    } finally {
+      await unlink(pending).catch(() => undefined);
     }
   }
 
   async syncObsoleteAnalysisJson(
     archiveIds: Set<string>,
     analyzerOutputDir = this.resolvePaths().analyzerOutputDir,
-    dryRun = false,
+    dryRun = true,
   ): Promise<{
+    references: AnalysisRef[];
     local: string[];
     obsolete: string[];
     deleted: string[];
     warnings: { filePath: string; reason: string }[];
   }> {
+    if (
+      [...archiveIds].some(
+        (id) => typeof id !== 'string' || !/^\d{1,20}$/.test(id),
+      )
+    )
+      throw new Error('Invalid Twitch archive identities');
     const analysisRefs =
       await this.storageService.listAnalysisRefs(analyzerOutputDir);
     const obsolete = analysisRefs.filter(
@@ -476,72 +1175,37 @@ export class HighlightWorkerService {
     );
     const deleted: string[] = [];
     const warnings: { filePath: string; reason: string }[] = [];
-
-    console.log('');
-    console.log('[Highlight Worker]');
-    console.log('Archive sync:');
-    console.log(`Current Twitch archives: ${archiveIds.size}`);
-    console.log(`Local analysis JSON: ${analysisRefs.length}`);
-    console.log(`Obsolete analysis JSON: ${obsolete.length}`);
-
+    console.log(
+      '[Highlight Worker] Storage records',
+      analysisRefs.length,
+      'outside archive list',
+      obsolete.length,
+    );
     if (archiveIds.size === 0 && analysisRefs.length > 0) {
-      const reason =
-        'Twitch archive=0かつlocal VOD JSONが存在するため、安全のため自動全削除を行いません。';
-      console.warn(`[Highlight Worker] ${reason}`);
+      const reason = 'Twitch archive が空のため解析結果を保持します。';
+      console.warn('[Highlight Worker]', reason);
       warnings.push({ filePath: analyzerOutputDir, reason });
-      return {
-        local: analysisRefs.map((analysis) => analysis.ref),
-        obsolete: obsolete.map((analysis) => analysis.ref),
-        deleted,
-        warnings,
-      };
-    }
-
-    if (dryRun) {
-      if (obsolete.length > 0) {
-        console.log('削除予定:');
-        for (const analysis of obsolete) {
-          console.log(`- ${analysis.ref}`);
+    } else if (!dryRun) {
+      for (const analysis of obsolete) {
+        try {
+          const deletedRefs = await this.storageService.deleteAnalysis(
+            analysis.vodId,
+            analyzerOutputDir,
+          );
+          deleted.push(...deletedRefs);
+        } catch (error) {
+          const reason = formatErrorReason(error);
+          warnings.push({ filePath: analysis.ref, reason });
+          console.warn(
+            '[Highlight Worker] Obsolete delete failed',
+            analysis.ref,
+            failureCode(error),
+          );
         }
-        console.log('Dry runのため削除しません。');
-      }
-
-      return {
-        local: analysisRefs.map((analysis) => analysis.ref),
-        obsolete: obsolete.map((analysis) => analysis.ref),
-        deleted,
-        warnings,
-      };
-    }
-
-    if (obsolete.length === 0) {
-      return {
-        local: analysisRefs.map((analysis) => analysis.ref),
-        obsolete: [],
-        deleted,
-        warnings,
-      };
-    }
-
-    console.log('Deleted:');
-    for (const analysis of obsolete) {
-      try {
-        const deletedRefs = await this.storageService.deleteAnalysis(
-          analysis.vodId,
-          analyzerOutputDir,
-        );
-        deleted.push(...deletedRefs);
-        for (const deletedRef of deletedRefs) {
-          console.log(`- ${deletedRef}`);
-        }
-      } catch (error) {
-        const reason = `Failed to delete ${analysis.ref}: ${formatErrorReason(error)}`;
-        warnings.push({ filePath: analysis.ref, reason });
-        console.warn(`[Highlight Worker] ${reason}`);
       }
     }
-
     return {
+      references: analysisRefs,
       local: analysisRefs.map((analysis) => analysis.ref),
       obsolete: obsolete.map((analysis) => analysis.ref),
       deleted,
@@ -550,47 +1214,60 @@ export class HighlightWorkerService {
   }
 
   async acquireLock(lockPath: string): Promise<boolean> {
+    if (this.activeLock) return false;
     await mkdir(dirname(lockPath), { recursive: true });
-
-    if (await this.isStaleLock(lockPath)) {
-      console.warn('[Highlight Worker] stale lockを回収します。');
-      await unlink(lockPath).catch(() => undefined);
-    }
-
+    const state = HighlightWorkerState.tryOpen(
+      join(dirname(lockPath), 'worker-v2.sqlite'),
+    );
+    if (!state) return false;
     try {
+      if (await this.isStaleLock(lockPath)) {
+        console.warn('[Highlight Worker] stale lockを回収します。');
+        await unlink(lockPath);
+      }
       await writeFile(
         lockPath,
         JSON.stringify({
           pid: process.pid,
+          boot: await bootId(),
           startedAt: new Date().toISOString(),
           mode: 'highlight-worker',
         }),
         { flag: 'wx' },
       );
+      this.activeLock = { path: lockPath, state };
       return true;
     } catch (error) {
-      if (isNodeError(error) && error.code === 'EEXIST') {
-        return false;
-      }
-
+      state.close();
+      if (isNodeError(error) && error.code === 'EEXIST') return false;
       throw error;
     }
   }
 
   async releaseLock(lockPath: string): Promise<void> {
-    await unlink(lockPath).catch(() => undefined);
+    const lock = this.activeLock;
+    if (!lock || lock.path !== lockPath) return;
+    try {
+      await unlink(lockPath);
+    } finally {
+      lock.state.close();
+      this.activeLock = undefined;
+    }
   }
 
   isCurrentLiveVod(video: AppTwitchVideo, liveStreamId?: string): boolean {
     return Boolean(
-      liveStreamId && video.streamId && video.streamId === liveStreamId,
+      liveStreamId && (!video.streamId || video.streamId === liveStreamId),
     );
   }
 
   resolvePaths(): WorkerPaths {
     const workspaceRoot = this.findWorkspaceRoot(process.cwd());
     const analyzerDir = join(workspaceRoot, 'tools', 'highlight-analyzer');
-    const analyzerOutputDir = join(analyzerDir, 'output');
+    const analyzerOutputDir = resolve(
+      this.configService.get<string>('HIGHLIGHT_ANALYSIS_DIR') ??
+        join(analyzerDir, 'output'),
+    );
     const tempRoot = resolve(
       this.configService.get<string>('HIGHLIGHT_WORKER_TEMP_DIR') ??
         join(workspaceRoot, 'tools', 'highlight-worker-temp'),
@@ -604,266 +1281,103 @@ export class HighlightWorkerService {
     };
   }
 
-  private async downloadVideo(
+  private async storeThumbnails(
     vodId: string,
-    outputPath: string,
-  ): Promise<void> {
-    const args = ['videodownload', '--id', vodId, '-o', outputPath];
-    const quality = this.configService.get<string>('HIGHLIGHT_VOD_QUALITY');
-
-    if (quality) {
-      args.push('--quality', quality);
-    }
-
-    await this.runTwitchDownloader(args, 'video download');
-  }
-
-  private async downloadChat(vodId: string, outputPath: string): Promise<void> {
-    await this.runTwitchDownloader(
-      ['chatdownload', '--id', vodId, '-o', outputPath],
-      'chat download',
-    );
-  }
-
-  private async runTwitchDownloader(
+    paths: WorkerPaths,
     args: string[],
-    stage: string,
-  ): Promise<void> {
-    const executable = this.resolveTwitchDownloaderExecutable();
-    const env = { ...process.env };
-    const ffmpegPath = this.configService.get<string>('FFMPEG_PATH');
-
-    if (ffmpegPath) {
-      env.FFMPEG_PATH = ffmpegPath;
-    }
-
-    try {
-      await this.runCommand(executable, args, {
-        cwd: this.resolvePaths().workspaceRoot,
-        env,
-      });
-    } catch (error) {
-      if (isNodeError(error) && error.code === 'ENOENT') {
-        throw new Error(
-          '[twitch downloader] TwitchDownloaderCLIが見つかりません。TWITCH_DOWNLOADER_CLIを設定してください。',
-        );
-      }
-
-      throw new Error(`[${stage}] TwitchDownloaderCLIの実行に失敗しました。`, {
-        cause: error,
-      });
-    }
-  }
-
-  private async runAnalyzer(
-    vodId: string,
-    videoPath: string,
-    chatPath: string,
-    analyzerDir: string,
-  ): Promise<void> {
-    const outputPath = join(analyzerDir, 'output', 'highlights.json');
-    await unlink(outputPath).catch(() => undefined);
-
-    const python = await this.resolvePythonExecutable(analyzerDir);
-    const args = [
-      'analyze.py',
-      '--input',
-      videoPath,
-      '--chat-json',
-      chatPath,
-      '--vod-id',
-      vodId,
-    ];
-
-    try {
-      await this.runCommand(python, args, {
-        cwd: analyzerDir,
-        env: process.env,
-      });
-    } catch (error) {
-      if (isNodeError(error) && error.code === 'ENOENT') {
-        throw new Error(
-          '[analyzer] Pythonが見つかりません。HIGHLIGHT_ANALYZER_PYTHONを設定してください。',
-        );
-      }
-
-      throw new Error('[analyzer] analyze.pyの実行に失敗しました。', {
-        cause: error,
-      });
-    }
-  }
-
-  private async generateAndStoreThumbnails(
-    vodId: string,
-    videoPath: string,
     analysis: AnalysisJson,
-    analyzerOutputDir: string,
+    beforeUpload?: () => Promise<void>,
   ): Promise<void> {
     const timestamps = this.extractDistinctMomentTimestamps(analysis);
-
-    if (timestamps.length === 0) {
+    if (
+      !timestamps.length ||
+      this.configService.get<string>('HIGHLIGHT_THUMBNAILS') === 'false'
+    )
+      return;
+    const existing = await this.storageService.listThumbnailTimestamps(
+      vodId,
+      paths.analyzerOutputDir,
+    );
+    const missing = timestamps.filter((t) => !existing.has(t));
+    if (!missing.length) {
+      analysis.thumbnailSeconds = timestamps;
       return;
     }
 
-    const thumbnailTempDir = join(dirname(videoPath), 'generated-thumbnails');
-    await mkdir(thumbnailTempDir, { recursive: true });
-
-    for (const timestamp of timestamps) {
-      const outputPath = join(thumbnailTempDir, `${timestamp}.webp`);
-      await this.generateThumbnail(videoPath, timestamp, outputPath);
-      const data = await readFile(outputPath);
-      await this.storageService.putThumbnail(
-        vodId,
-        timestamp,
-        data,
-        analyzerOutputDir,
-      );
-    }
-  }
-
-  private async buildVisualizationTimeline(
-    analyzerOutputDir: string,
-    analysis: AnalysisJson,
-  ): Promise<VisualizationTimeline | undefined> {
-    const csvPath = join(analyzerOutputDir, 'timeline.csv');
-    let raw: string;
-
-    try {
-      raw = await readFile(csvPath, 'utf8');
-    } catch {
-      return undefined;
-    }
-
-    const rows = this.parseTimelineCsv(raw);
-
-    if (rows.length === 0) {
-      return {
-        durationSeconds: this.getTimelineDuration(analysis, rows),
-        maxPoints: MAX_TIMELINE_POINTS,
-        source: 'timeline.csv',
-        points: [],
-      };
-    }
-
-    const maxAudioDelta = Math.max(
-      0,
-      ...rows.map((row) => Math.max(0, row.audioDelta)),
-    );
-    const maxChatCount = Math.max(
-      0,
-      ...rows.map((row) => Math.max(0, row.chatMessageCount10s)),
-    );
-    const bucketCount = Math.min(MAX_TIMELINE_POINTS, rows.length);
-    const bucketSize = Math.ceil(rows.length / bucketCount);
-    const points: VisualizationTimeline['points'] = [];
-
-    for (let start = 0; start < rows.length; start += bucketSize) {
-      const bucket = rows.slice(start, start + bucketSize);
-      const audioPeak = bucket.reduce((best, row) =>
-        row.audioDelta > best.audioDelta ? row : best,
-      );
-      const chatPeak = bucket.reduce((best, row) =>
-        row.chatMessageCount10s > best.chatMessageCount10s ||
-        (row.chatMessageCount10s === best.chatMessageCount10s &&
-          row.eventChatScore > best.eventChatScore)
-          ? row
-          : best,
-      );
-      const first = bucket[0];
-      const last = bucket[bucket.length - 1];
-
-      points.push({
-        timestampSeconds: roundNumber(
-          (first.timestampSeconds + last.timestampSeconds) / 2,
-        ),
-        audio: {
-          level:
-            maxAudioDelta > 0
-              ? roundNumber((Math.max(0, audioPeak.audioDelta) / maxAudioDelta) * 100)
-              : 0,
-          rawDelta: roundNumber(audioPeak.audioDelta),
-          peakTimestampSeconds: roundNumber(audioPeak.timestampSeconds),
-        },
-        chat: {
-          level:
-            maxChatCount > 0
-              ? roundNumber((Math.max(0, chatPeak.chatMessageCount10s) / maxChatCount) * 100)
-              : 0,
-          messageCount10s: chatPeak.chatMessageCount10s,
-          rawScore: roundNumber(chatPeak.eventChatScore),
-          peakTimestampSeconds: roundNumber(chatPeak.timestampSeconds),
-        },
-      });
-    }
-
-    return {
-      durationSeconds: this.getTimelineDuration(analysis, rows),
-      maxPoints: MAX_TIMELINE_POINTS,
-      source: 'timeline.csv',
-      points,
-    };
-  }
-
-  private parseTimelineCsv(raw: string): TimelineCsvRow[] {
-    const lines = raw.split(/\r?\n/).filter((line) => line.trim().length > 0);
-
-    if (lines.length < 2) {
-      return [];
-    }
-
-    const headers = parseCsvLine(lines[0]).map((header, index) =>
-      index === 0 ? header.replace(/^\uFEFF/, '') : header,
-    );
-    const rows: TimelineCsvRow[] = [];
-
-    for (const line of lines.slice(1)) {
-      const values = parseCsvLine(line);
-      const row = new Map<string, string>();
-
-      for (const [index, header] of headers.entries()) {
-        row.set(header, values[index] ?? '');
+    await runPipeline(this.configService, paths, 'thumbnails', [
+      ...args,
+      '--timestamps',
+      ...missing.map(String),
+    ]);
+    let confirmed = false;
+    for (const timestamp of missing) {
+      this.checkStop(paths);
+      try {
+        const file = join(
+          paths.tempRoot,
+          'cache-v2',
+          vodId,
+          'thumbnails',
+          String(timestamp) + '.webp',
+        );
+        const data = await readFile(file);
+        if (
+          data.toString('ascii', 0, 4) !== 'RIFF' ||
+          data.toString('ascii', 8, 12) !== 'WEBP' ||
+          data.readUInt32LE(4) + 8 !== data.length
+        )
+          throw new Error('Invalid WebP');
+        if (!confirmed && beforeUpload) {
+          try {
+            await beforeUpload();
+            confirmed = true;
+          } catch (cause) {
+            throw new PublicationStopped('Publication stopped', { cause });
+          }
+        }
+        this.checkStop(paths);
+        await this.storageService.putThumbnail(
+          vodId,
+          timestamp,
+          data,
+          paths.analyzerOutputDir,
+        );
+        existing.add(timestamp);
+      } catch (error) {
+        if (error instanceof PublicationStopped) throw error;
+        console.warn(
+          '[Highlight Worker] Thumbnail skipped',
+          vodId,
+          timestamp,
+          failureCode(error),
+        );
       }
-
-      const timestampSeconds = parseFiniteNumber(row.get('timestamp_seconds'));
-
-      if (timestampSeconds === null) {
-        continue;
-      }
-
-      rows.push({
-        timestampSeconds,
-        audioDelta: parseFiniteNumber(row.get('audio_delta')) ?? 0,
-        eventChatScore: parseFiniteNumber(row.get('event_chat_score')) ?? 0,
-        chatMessageCount10s:
-          Math.max(
-            0,
-            Math.floor(parseFiniteNumber(row.get('chat_message_count_10s')) ?? 0),
-          ),
-      });
     }
-
-    return rows;
-  }
-
-  private getTimelineDuration(
-    analysis: AnalysisJson,
-    rows: TimelineCsvRow[],
-  ): number {
-    if (
-      typeof analysis.durationSeconds === 'number' &&
-      Number.isFinite(analysis.durationSeconds)
-    ) {
-      return roundNumber(Math.max(0, analysis.durationSeconds));
-    }
-
-    return roundNumber(rows.at(-1)?.timestampSeconds ?? 0);
+    analysis.thumbnailSeconds = timestamps.filter((t) => existing.has(t));
   }
 
   private async getOptionalChapters(
     vodId: string,
     analysis: AnalysisJson,
+    directory: string,
+    expectedHash?: string,
   ): Promise<AnalysisJson['chapters']> {
+    // Failure of a remote fallback is optional. A mismatched local file
+    // means this is no longer the completed invocation we validated.
+    const metadata: unknown = await this.readJsonIfValid(
+      join(directory, 'chapters.json'),
+      expectedHash,
+    );
     try {
+      if (isRecord(metadata) && Array.isArray(metadata.nodes)) {
+        const chapters = normalizeChapterNodes(
+          metadata.nodes.filter(isRecord),
+          typeof analysis.durationSeconds === 'number'
+            ? analysis.durationSeconds
+            : undefined,
+        );
+        if (chapters.length) return chapters;
+      }
       return await this.chaptersService.getChapters(
         vodId,
         typeof analysis.durationSeconds === 'number'
@@ -872,52 +1386,10 @@ export class HighlightWorkerService {
       );
     } catch (error) {
       console.warn(
-        `[Highlight Worker] Chapter metadata fetch failed for ${vodId}: ${formatErrorReason(error)}`,
+        `[Highlight Worker] Chapter metadata fetch failed for ${vodId}: ${failureCode(error)}`,
       );
 
       return [];
-    }
-  }
-
-  private async generateThumbnail(
-    videoPath: string,
-    timestampSeconds: number,
-    outputPath: string,
-  ): Promise<void> {
-    const ffmpeg = this.resolveFfmpegExecutable();
-    const args = [
-      '-y',
-      '-ss',
-      String(timestampSeconds),
-      '-i',
-      videoPath,
-      '-frames:v',
-      '1',
-      '-vf',
-      'scale=480:270:force_original_aspect_ratio=increase,crop=480:270',
-      '-c:v',
-      'libwebp',
-      '-quality',
-      '78',
-      outputPath,
-    ];
-
-    try {
-      await this.runCommand(ffmpeg, args, {
-        cwd: dirname(videoPath),
-        env: process.env,
-      });
-    } catch (error) {
-      if (isNodeError(error) && error.code === 'ENOENT') {
-        throw new Error(
-          '[thumbnail] ffmpeg was not found. Set FFMPEG_PATH or add ffmpeg to PATH.',
-        );
-      }
-
-      throw new Error(
-        `[thumbnail] ffmpeg thumbnail generation failed at ${timestampSeconds}s`,
-        { cause: error },
-      );
     }
   }
 
@@ -946,70 +1418,6 @@ export class HighlightWorkerService {
     return [...timestamps].sort((a, b) => a - b);
   }
 
-  private runCommand(
-    command: string,
-    args: string[],
-    options: { cwd: string; env: NodeJS.ProcessEnv },
-  ): Promise<void> {
-    return new Promise((resolvePromise, reject) => {
-      const child = spawn(command, args, {
-        cwd: options.cwd,
-        env: options.env,
-        stdio: 'inherit',
-        shell: false,
-      });
-
-      child.on('error', reject);
-      child.on('close', (code) => {
-        if (code === 0) {
-          resolvePromise();
-          return;
-        }
-
-        reject(new Error(`${command} exited with code ${code}`));
-      });
-    });
-  }
-
-  private resolveTwitchDownloaderExecutable(): string {
-    const configured = this.configService.get<string>('TWITCH_DOWNLOADER_CLI');
-
-    if (configured) {
-      return configured;
-    }
-
-    return process.platform === 'win32'
-      ? 'TwitchDownloaderCLI.exe'
-      : 'TwitchDownloaderCLI';
-  }
-
-  private resolveFfmpegExecutable(): string {
-    return this.configService.get<string>('FFMPEG_PATH') ?? 'ffmpeg';
-  }
-
-  private async resolvePythonExecutable(analyzerDir: string): Promise<string> {
-    const configured = this.configService.get<string>(
-      'HIGHLIGHT_ANALYZER_PYTHON',
-    );
-
-    if (configured) {
-      return configured;
-    }
-
-    const windowsVenv = join(analyzerDir, '.venv', 'Scripts', 'python.exe');
-    const posixVenv = join(analyzerDir, '.venv', 'bin', 'python');
-
-    if (process.platform === 'win32' && (await this.exists(windowsVenv))) {
-      return windowsVenv;
-    }
-
-    if (await this.exists(posixVenv)) {
-      return posixVenv;
-    }
-
-    return process.platform === 'win32' ? 'py' : 'python3';
-  }
-
   private getLockMaxAgeHours(): number {
     const value = this.configService.get<string>(
       'HIGHLIGHT_WORKER_LOCK_MAX_AGE_HOURS',
@@ -1027,8 +1435,9 @@ export class HighlightWorkerService {
     try {
       const lock = await this.readLock(lockPath);
 
-      if (lock?.pid && this.isProcessAlive(lock.pid)) {
-        return false;
+      if (lock?.pid && Number.isSafeInteger(lock.pid) && lock.pid > 0) {
+        if (lock.boot && lock.boot !== (await bootId())) return true;
+        return !this.isProcessAlive(lock.pid);
       }
 
       const lockStat = await stat(lockPath);
@@ -1044,75 +1453,45 @@ export class HighlightWorkerService {
     }
   }
 
-  private async hasNonEmptyFile(filePath: string): Promise<boolean> {
-    try {
-      const fileStat = await stat(filePath);
-
-      return fileStat.isFile() && fileStat.size > 0;
-    } catch {
-      return false;
-    }
-  }
-
-  private async hasValidJsonFile(filePath: string): Promise<boolean> {
-    return Boolean(await this.readJsonIfValid(filePath));
-  }
-
   private async readJsonIfValid(
     filePath: string,
+    expectedHash?: string,
   ): Promise<AnalysisJson | null> {
     try {
-      const raw = await readFile(filePath, 'utf8');
-
-      return JSON.parse(raw) as AnalysisJson;
+      if (expectedHash !== undefined) {
+        const stat = await lstat(filePath);
+        if (!stat.isFile() || stat.size > 8 * 1024 * 1024)
+          throw new PipelineFailure('prepare', 30);
+      }
+      const bytes = await readFile(filePath);
+      if (
+        expectedHash !== undefined &&
+        createHash('sha256').update(bytes).digest('hex') !== expectedHash
+      )
+        throw new PipelineFailure('prepare', 30);
+      // Decode the exact buffer we verified, without opening the path again.
+      return JSON.parse(
+        new TextDecoder('utf-8', { fatal: true }).decode(bytes),
+      ) as AnalysisJson;
     } catch {
+      if (expectedHash !== undefined) throw new PipelineFailure('prepare', 30);
       return null;
     }
   }
 
-  private async listVodAnalysisJsonFiles(
-    analyzerOutputDir: string,
-  ): Promise<string[]> {
-    let entries: Dirent[];
-    try {
-      entries = await readdir(analyzerOutputDir, { withFileTypes: true });
-    } catch {
-      return [];
-    }
-
-    const files: string[] = [];
-
-    for (const entry of entries) {
-      if (!entry.isFile() || !/^\d+\.json$/.test(entry.name)) {
-        continue;
-      }
-
-      const filePath = join(analyzerOutputDir, entry.name);
-      const filenameVodId = entry.name.replace(/\.json$/, '');
-      const parsed = await this.readJsonIfValid(filePath);
-
-      if (parsed?.vodId !== undefined && parsed.vodId !== filenameVodId) {
-        continue;
-      }
-
-      files.push(filePath);
-    }
-
-    return files;
-  }
-
-  private getVodIdFromFinalJsonPath(filePath: string): string | null {
-    const match = /(\d+)\.json$/.exec(filePath);
-
-    return match?.[1] ?? null;
-  }
-
-  private async readLock(lockPath: string): Promise<{ pid?: number } | null> {
+  private async readLock(
+    lockPath: string,
+  ): Promise<{ pid?: number; boot?: string } | null> {
     try {
       const raw = await readFile(lockPath, 'utf8');
-      const parsed = JSON.parse(raw) as { pid?: unknown };
+      const parsed = JSON.parse(raw) as { pid?: unknown; boot?: unknown };
 
-      return typeof parsed.pid === 'number' ? { pid: parsed.pid } : null;
+      return typeof parsed.pid === 'number'
+        ? {
+            pid: parsed.pid,
+            boot: typeof parsed.boot === 'string' ? parsed.boot : undefined,
+          }
+        : null;
     } catch {
       return null;
     }
@@ -1123,24 +1502,14 @@ export class HighlightWorkerService {
       process.kill(pid, 0);
       return true;
     } catch (error) {
-      if (isNodeError(error) && error.code === 'ESRCH') {
-        return false;
-      }
-
-      return false;
+      return !isNodeError(error) || error.code !== 'ESRCH';
     }
   }
 
   private startLockHeartbeat(lockPath: string): NodeJS.Timeout {
     return setInterval(() => {
-      writeFile(
-        lockPath,
-        JSON.stringify({
-          pid: process.pid,
-          startedAt: new Date().toISOString(),
-          mode: 'highlight-worker',
-        }),
-      ).catch(() => undefined);
+      const now = new Date();
+      void utimes(lockPath, now, now).catch(() => undefined);
     }, 60_000);
   }
 
@@ -1153,7 +1522,12 @@ export class HighlightWorkerService {
         targets.length === 1 ? video.id : `${index + 1}. ${video.id}`,
       );
       console.log(`   ${video.createdAt}`);
-      console.log(`   ${video.title}`);
+      console.log(
+        '   ' +
+          String(video.title)
+            .replace(/[\p{Cc}\p{Cf}]/gu, ' ')
+            .slice(0, 500),
+      );
     }
   }
 
@@ -1165,14 +1539,21 @@ export class HighlightWorkerService {
     return options.reanalyzeAll ? 'local-reanalyze-all' : 'server-incremental';
   }
 
-  private printSummary(summary: HighlightWorkerSummary): void {
+  private printSummary(
+    summary: HighlightWorkerSummary,
+    options: WorkerOptions,
+  ): void {
     console.log('');
     console.log('========================================');
     console.log('Highlight Worker completed');
     console.log('');
     console.log(`Mode            : ${summary.mode}`);
     console.log(`Twitch archives : ${summary.twitchArchives}`);
-    if (summary.mode === 'local-reanalyze-all') {
+    console.log('Deferred after failure', summary.deferred);
+    if (options.previewVodId) {
+      console.log('Preview only    :', options.previewVodId);
+      console.log(`Target          : ${summary.target}`);
+    } else if (summary.mode === 'local-reanalyze-all') {
       console.log(`Reanalysis target: ${summary.target}`);
     } else {
       console.log(`Already analyzed: ${summary.alreadyAnalyzed}`);
@@ -1192,7 +1573,14 @@ export class HighlightWorkerService {
       console.log('Failed VOD:');
       for (const failure of summary.failed) {
         console.log(`- ${failure.vodId}`);
-        console.log(`  ${failure.reason}`);
+        // Manual callers retain diagnostic details in the return value.
+        // Do not echo paths, signed URLs or tool stderr into service logs.
+        console.log(
+          '  ' +
+            (this.scheduled
+              ? failure.reason
+              : failureCode(new Error(failure.reason))),
+        );
       }
     }
 
@@ -1201,7 +1589,7 @@ export class HighlightWorkerService {
       console.log('Cleanup warning:');
       for (const warning of summary.cleanupWarnings) {
         console.log(`- ${warning.vodId}`);
-        console.log(`  ${warning.reason}`);
+        console.log('  ' + failureCode(new Error(warning.reason)));
       }
     }
 
@@ -1210,7 +1598,7 @@ export class HighlightWorkerService {
       console.log('Obsolete cleanup warning:');
       for (const warning of summary.obsoleteDeleteWarnings) {
         console.log(`- ${warning.filePath}`);
-        console.log(`  ${warning.reason}`);
+        console.log('  ' + failureCode(new Error(warning.reason)));
       }
     }
 
@@ -1257,29 +1645,103 @@ export class HighlightWorkerService {
   }
 }
 
-function isNodeError(error: unknown): error is NodeJS.ErrnoException {
-  return typeof error === 'object' && error !== null && 'code' in error;
+// realpath also resolves a linked parent when the output has not been created yet.
+async function canonicalDirectory(directory: string): Promise<string> {
+  try {
+    return await realpath(directory);
+  } catch (error) {
+    if (
+      !isNodeError(error) ||
+      error.code !== 'ENOENT' ||
+      dirname(directory) === directory
+    )
+      throw error;
+    return join(
+      await canonicalDirectory(dirname(directory)),
+      basename(directory),
+    );
+  }
 }
 
-function parseTwitchDuration(duration: string): number | undefined {
-  const match = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/.exec(duration);
-  if (!match || !duration) return undefined;
-  const seconds = Number(match[1] ?? 0) * 3600 +
-    Number(match[2] ?? 0) * 60 + Number(match[3] ?? 0);
-  return Number.isFinite(seconds) && seconds > 0 ? seconds : undefined;
+async function ensurePreviewIsolation(
+  output: string,
+  published: string,
+  id: string,
+): Promise<void> {
+  if (
+    relative(
+      await canonicalDirectory(output),
+      await canonicalDirectory(published),
+    ) === ''
+  ) {
+    throw new Error('Preview directory must differ from published output');
+  }
+  for (const directory of [
+    output,
+    join(output, id),
+    join(output, id, 'thumbnails'),
+  ]) {
+    try {
+      if ((await lstat(directory)).isSymbolicLink())
+        throw new Error('Refusing a linked preview directory');
+    } catch (error) {
+      if (!isNodeError(error) || error.code !== 'ENOENT') throw error;
+    }
+  }
+}
+
+async function bootId() {
+  return process.platform === 'linux'
+    ? (
+        await readFile('/proc/sys/kernel/random/boot_id', 'utf8').catch(
+          () => undefined,
+        )
+      )?.trim()
+    : undefined;
+}
+
+function isNodeError(error: unknown): error is NodeJS.ErrnoException {
+  return typeof error === 'object' && error !== null && 'code' in error;
 }
 
 function coversArchiveDuration(
   analysis: AnalysisJson,
   expectedDurationSeconds: number,
 ): boolean {
-  const durations = [analysis.durationSeconds ?? analysis.visualizationTimeline?.durationSeconds];
-  if (analysis.visualizationTimeline) {
-    durations.push(analysis.visualizationTimeline.durationSeconds);
-  }
-  return durations.every((duration) =>
-    typeof duration === 'number' && Number.isFinite(duration) && duration > 0 &&
-    duration >= expectedDurationSeconds - DURATION_TOLERANCE_SECONDS,
+  return coversDurations(
+    analysis.durationSeconds,
+    analysis.visualizationTimeline
+      ? (analysis.visualizationTimeline.durationSeconds ?? null)
+      : undefined,
+    expectedDurationSeconds,
+  );
+}
+
+function validateStoredResult(analysis: HighlightAnalysis) {
+  const info = isRecord(analysis.analysis) ? analysis.analysis : {};
+  if (
+    info.schemaVersion === undefined &&
+    !String(info.algorithmVersion).startsWith('2.')
+  )
+    return false;
+  // Validate a stale result against its own duration before deciding to replace it.
+  validatePreparedAnalysis(analysis, analysis.durationSeconds);
+  return true;
+}
+
+function coversDurations(
+  duration: unknown,
+  timeline: unknown,
+  expected: number,
+): boolean {
+  const durations = [duration ?? timeline];
+  if (timeline !== undefined) durations.push(timeline);
+  return durations.every(
+    (value) =>
+      typeof value === 'number' &&
+      Number.isFinite(value) &&
+      value > 0 &&
+      Math.abs(value - expected) <= DURATION_TOLERANCE_SECONDS,
   );
 }
 
@@ -1289,48 +1751,4 @@ function formatErrorReason(error: unknown): string {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
-}
-
-function parseFiniteNumber(value: string | undefined): number | null {
-  const parsed = Number(value);
-
-  return Number.isFinite(parsed) ? parsed : null;
-}
-
-function roundNumber(value: number): number {
-  return Math.round(value * 1000) / 1000;
-}
-
-function parseCsvLine(line: string): string[] {
-  const values: string[] = [];
-  let current = '';
-  let inQuotes = false;
-
-  for (let index = 0; index < line.length; index += 1) {
-    const char = line[index];
-    const next = line[index + 1];
-
-    if (char === '"' && next === '"') {
-      current += '"';
-      index += 1;
-      continue;
-    }
-
-    if (char === '"') {
-      inQuotes = !inQuotes;
-      continue;
-    }
-
-    if (char === ',' && !inQuotes) {
-      values.push(current);
-      current = '';
-      continue;
-    }
-
-    current += char;
-  }
-
-  values.push(current);
-
-  return values;
 }

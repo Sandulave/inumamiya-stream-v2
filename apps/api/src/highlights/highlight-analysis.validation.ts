@@ -135,7 +135,10 @@ function validateChapter(
     );
   }
 
-  if (typeof value.categoryName !== 'string' || value.categoryName.trim() === '') {
+  if (
+    typeof value.categoryName !== 'string' ||
+    value.categoryName.trim() === ''
+  ) {
     throw new InternalServerErrorException(
       `chapters[${index}].categoryName must be a non-empty string: ${source}`,
     );

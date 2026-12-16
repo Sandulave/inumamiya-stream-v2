@@ -97,218 +97,51 @@ Nest is an MIT-licensed open source project. It can grow thanks to the sponsors 
 
 Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
 
-# Highlight Worker
+# Highlight Worker V2
 
-Twitch VODの見どころ解析は、サーバー定期WorkerとローカルPC用の全件再解析でコマンドを分けています。
+保存済みの結果から見どころの説明を更新する場合は [文章だけを更新する手順](../../docs/highlight-v2/viewer-stories.md#要約だけを更新する) と [計測の再実行](../../docs/highlight-v2/viewer-validation.md#手元で再現する) を参照。基本の再解析や動画の再取得は不要。
 
-## Server
+いぬまみやの終了済み VOD を対象に、音声専用 HLS と時刻付き Chat JSON で解析する。映像は必要な見どころ画像の区間だけを取得。[最新版の構成・検証](../../docs/highlight-v2/README.md) と [自動実行・移行・復旧](../../docs/highlight-v2/deployment.md) を参照。
 
-```powershell
-pnpm --filter api highlight:worker
-pnpm --filter api highlight:worker -- --dry-run
-pnpm --filter api highlight:analyze-missing-all
-pnpm --filter api highlight:analyze-missing-all -- --dry-run
-```
+## 公開しない動作確認
 
-本番サーバーの定期実行用です。毎回Twitch上に現在存在するarchiveを全ページ取得し、obsolete JSONを同期したうえで、最新の未解析VODを最大1件だけ解析して終了します。
-
-```text
-Twitch archive一覧取得
-↓
-obsolete JSON同期
-↓
-解析済み判定
-↓
-最新の未解析VODを最大1件だけ解析
-↓
-終了
-```
-
-未解析VODが複数ある場合も、1回のrunでは最新1件だけ処理します。次回runで次の未解析VODを処理します。未解析が0件なら `No analysis required.` として正常終了します。
-
-`--dry-run` はarchive取得、解析済み判定、obsolete検出、次の対象表示だけを行い、download / chat download / analyzer / finalize / obsolete削除は実行しません。
-
-build後に実行する場合:
+リポジトリのルートから実行する。番号は一覧に残っている終了済み VOD に合わせる。
 
 ```powershell
-pnpm --filter api build
-pnpm --filter api highlight:worker:prod
+pnpm --filter api highlight:worker -- --preview 2951901903 --dry-run
+pnpm --filter api highlight:worker -- --preview 2951901903
 ```
 
-未解析のarchiveをすべて処理したい場合は `highlight:analyze-missing-all` を使います。解析済みの `tools/highlight-analyzer/output/<vodId>.json` はskipし、未解析VODだけをcreatedAtの新しい順に1本ずつ逐次処理します。
+`--preview ID` は本番の R2 とローカル公開領域を使わず、`<HIGHLIGHT_WORKER_TEMP_DIR>/preview-v2` に保存する。既定の作業領域は `tools/highlight-worker-temp`。`--dry-run` を付けると確認だけ行う。プレビューを指定しない dry-run は解析済み判定のため通常の保存先も読み取る。
 
-## Local PC
+## 通常実行
 
-採点アルゴリズム、candidate抽出、merge方法などを変更したあとに、現在Twitch上に存在する全archiveをローカルPCで強制的に再解析するためのコマンドです。
+**通常実行は公開用の JSON と画像を更新する。** Twitch の配信一覧、現在配信中の ID を確認し、処理対象を1本ずつ実行する。再解析に指定する VOD も現在の一覧にあるものに限る。
 
-```powershell
-pnpm --filter api highlight:reanalyze-all
-pnpm --filter api highlight:reanalyze-all -- --dry-run
-```
+| コマンド | 対象 |
+| --- | --- |
+| `pnpm --filter api highlight:worker` | 手動の増分処理。未処理優先で最大1本 |
+| `pnpm --filter api highlight:worker:prod` | `pnpm --filter api build` 後の同モード |
+| `pnpm --filter api highlight:worker:prod -- --scheduled` | 自動運用向け。負荷と確定を確認して最大1本、同じホストで10分ごとに起動する例 |
+| `pnpm --filter api highlight:worker:prod -- --scheduled --advanced` | 別途許可したローカル音声認識。基本処理優先 |
+| `pnpm --filter api highlight:analyze-missing-all` | 解析済みを除く全件 |
+| `pnpm --filter api highlight:reanalyze-all` | 既存結果のあるものを含む全件 |
+| `pnpm --filter api highlight:reanalyze-all -- --vod-id 2951901903` | 指定の1件のみ |
 
-試験用に先頭N件だけ再解析する場合:
+全件用の2コマンドでは `--max-vods N` を指定できる。`--dry-run`、`--preview`、モードの綴り間違い、引数の重複はエラー。手動ワーカーの重複起動や VOD 処理失敗は終了コード1。定期ワーカーの排他競合は `worker_busy` または `cache_busy` で次回を待ち、失敗回数を増やさない。基本ジョブ失敗後は30、60、120、240分の待機を経て5回目の失敗で保留。自動削除は既定で無効。`HIGHLIGHT_DELETE_OBSOLETE=true` は手動の通常一覧同期で古い結果を削除し得る。`--scheduled` では削除しない。
 
-```powershell
-pnpm --filter api highlight:reanalyze-all -- --max-vods 2
-```
+## 保存と表示
 
-`highlight:reanalyze-all` は、既存の `tools/highlight-analyzer/output/<vodId>.json` が存在していてもskipせず、createdAtの新しい順に1本ずつ逐次処理します。並列処理はしません。
+`TWITCH_CLIENT_ID`、`TWITCH_CLIENT_SECRET`、TwitchDownloaderCLI、Python の仮想環境、FFmpeg が必要。`.env.example` は設定例。`TWITCH_DOWNLOADER_CLI`、`HIGHLIGHT_ANALYZER_PYTHON`、`FFMPEG_PATH` は実行ファイルの絶対パスを指定できる。
 
-処理フローはserver/localで共通です。
+- ローカルは `HIGHLIGHT_ANALYSIS_DIR`（既定 `tools/highlight-analyzer/output`）の `<vodId>.json` と `<vodId>/thumbnails/<整数秒>.webp`。
+- R2 を利用する場合は `R2_ENDPOINT`、`R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY`、`R2_BUCKET` をすべて設定する。部分設定はエラー。private bucket 内のキーは従来の `highlights/<vodId>/result.json` と `highlights/<vodId>/thumbnails/<整数秒>.webp`。ブラウザーから R2 を直接参照しない。
+- `GET /highlights/vods/:vodId/moments` は API 配下の画像パスを返す。クリップの状態は `clipStatus`（`pending` / `ready` / `partial` / `unavailable`）で区別する。`deferClips=1` はクリップ順・クリップの絞り込みを指定しない表示向けの短い待機方式。[表示と再照会](../../docs/highlight-v2/viewer.md)を参照。新形式は結果内の `thumbnailSeconds` を使い、旧形式は VOD 単位で画像一覧を取得する。画像がない場合は `thumbnailUrl` が null になる。`GET /highlights/vods/:vodId/thumbnails/:timestampSeconds` は WebP を返す。画像は代表時刻、再生には新形式の推奨開始または旧形式の約5秒前を使う。
+- `GET /highlights/search`、`GET /highlights/vods/:vodId/status` と認証付きの `/analytics/highlights/*` は `HIGHLIGHT_WORKER_TEMP_DIR` の永続 SQLite を利用する。公開検索は初回に読み取り専用のスレッドを1つ起動し、60秒使わなければ終了する。関連する `dist/highlights/archive-search.worker.js` も一緒に配置する。メモリが不足する場合に限り API 側で `HIGHLIGHT_SEARCH_INLINE=true` に切り替えられる。[検索仕様](../../docs/highlight-v2/search.md) と [管理操作](../../docs/highlight-v2/admin.md) を参照。
+- 基本解析の失敗時に旧 JSON を消さない。画像は成功分だけを保存する。R2 使用時は結果の PUT 成功後にローカル JSON を置換。原音声、チャット、特徴量、進捗は `cache-v2` に保持し、期限と容量で整理する。旧 MP4 のディレクトリは対象外。
 
-```text
-TwitchDownloaderCLI videodownload
-↓
-TwitchDownloaderCLI chatdownload
-↓
-tools/highlight-analyzer/analyze.py
-↓
-tools/highlight-analyzer/output/<vodId>.json へ保存
-↓
-成功時のみ一時ファイル削除
-```
+## 既存の保守コマンド
 
-再解析時も既存JSONは解析開始前に削除しません。`analyze.py` が新しい `output/highlights.json` を生成し、`vodId`、`momentCandidates` と解析時間の検証に成功した場合だけ、`output/<vodId>.json.tmp` を経由してatomic replaceします。Twitchのアーカイブ時間に対して60秒を超えて短い結果は保存せず、動画とChatを破棄して次回再取得します。再解析に失敗しても以前の `<vodId>.json` を維持します。
+`pnpm --filter api highlight:r2-upload -- --dry-run` は数字のファイル名、VOD ID、候補などを検査して対象を確認する。`--dry-run` を外すと検査に合格したローカル JSON で R2 の結果を上書きするため、プレビューには使わない。
 
-解析済み判定でも現在のTwitchのアーカイブ時間と比較します。時間情報がない結果や全編に満たない結果は、通常の `highlight:analyze-missing-all` / server workerで再解析対象になります。60秒以内のコンテナ・Twitch間の時間差は許容します。
-
-出力先:
-
-```text
-tools/highlight-analyzer/output/
-  <vodId>.json
-  <vodId>.json
-  ...
-```
-
-一時出力の `output/highlights.json` は各VOD処理ごとに `output/<vodId>.json` へ変換されます。
-
-workerは1本ずつ逐次処理します。local reanalyze-allでは1件失敗しても残りのVODは可能な限り処理し、最後にsummaryを表示します。失敗が1件以上あった場合はexit code 1になります。
-
-多重起動防止:
-
-```text
-tools/highlight-worker-temp/.worker.lock
-```
-
-実行中workerのPIDが生存している場合、lock ageだけではstale扱いしません。worker稼働中はheartbeatでlockを更新します。
-
-serverで処理対象がない場合:
-
-```text
-Twitch archives: 14
-Unanalyzed: 0
-
-New unanalyzed archive: 0
-No analysis required.
-```
-
-archiveが0件の場合も正常終了します。
-
-Resume:
-
-```text
-tools/highlight-worker-temp/<vodId>/downloads.json が動画・Chat両方の取得完了を記録
-記録されたvodId・Twitchの動画時間が今回と一致し、動画が空でなくChatがvalid JSON → 両方再利用
-```
-
-取得完了記録がない古い一時ファイルや、アーカイブ時間が変わった場合は動画・Chat両方を再取得します。解析エラー時も取得完了記録を無効化して再取得します。サムネイル生成・保存段階での失敗時は取得済みファイルを再利用できます。成功して `<vodId>.json` の保存まで完了した場合は一時ディレクトリを削除します。
-
-Archive同期:
-
-WorkerはTwitch archive一覧を全ページ正常取得できた場合だけ、現在Twitch上に存在しないVODのfinal JSONを削除します。
-
-削除対象は `tools/highlight-analyzer/output/` の `^\d+\.json$` に一致するVOD用JSONだけです。`highlights.json`、`timeline.csv`、`timeline.png`、数字以外のJSONは削除しません。
-
-```text
-Twitch:
-  123
-  456
-
-output:
-  123.json
-  456.json
-  789.json
-
-=> 789.json をobsoleteとして削除
-```
-
-`--dry-run` では削除予定だけを表示し、実ファイルは変更しません。Twitch archive取得が失敗した場合は、obsolete削除処理自体を実行しません。
-
-安全策として、Twitch archiveが正常に0件取得された一方でlocal VOD JSONが存在する場合は、自動全削除せずwarningとして停止します。
-
-旧 `--all-existing` option はありません。serverは最新の未解析VODを最大1件だけ処理し、全件再解析は `highlight:reanalyze-all` で明示的に実行します。
-
-必要なenv:
-
-- `TWITCH_CLIENT_ID`
-- `TWITCH_CLIENT_SECRET`
-- `TWITCH_DOWNLOADER_CLI`: 例 `C:\tools\TwitchDownloaderCLI.exe`。未指定時はPATH上の `TwitchDownloaderCLI.exe` / `TwitchDownloaderCLI` を使います。
-
-optional env:
-
-- `HIGHLIGHT_ANALYZER_PYTHON`: analyzer実行に使うPython。未指定時は `tools/highlight-analyzer/.venv`、Windowsの `py`、それ以外の `python3` の順に探します。
-- `HIGHLIGHT_WORKER_TEMP_DIR`: 一時download先。defaultは `tools/highlight-worker-temp`。
-- `HIGHLIGHT_WORKER_LOCK_MAX_AGE_HOURS`: worker lockのstale判定時間。defaultは `12`。
-- `HIGHLIGHT_VOD_QUALITY`: 指定時のみ `videodownload --quality` へ渡します。
-- `FFMPEG_PATH`: 指定時のみ子processの環境変数へ渡します。
-
-## Cloudflare R2
-
-Cloudflare R2を使う場合、解析結果JSONはprivate bucketのS3互換APIへ保存します。VercelやブラウザからR2へ直接アクセスせず、NestJS APIがR2から読み込んで既存の `/highlights/vods/:vodId/moments` として返します。
-
-R2 object key:
-
-```text
-highlights/<vodId>/result.json
-highlights/<vodId>/thumbnails/<timestampSeconds>.webp
-```
-
-thumbnailは見どころの `timestampSeconds` 付近のフレームをWebPで保存します。Webの再生開始位置は従来どおり見どころ時刻の約5秒前ですが、thumbnailは `playbackStartSeconds` ではなく実際の見どころ時刻を使います。
-
-R2を有効にするenv:
-
-```text
-R2_ENDPOINT=
-R2_ACCESS_KEY_ID=
-R2_SECRET_ACCESS_KEY=
-R2_BUCKET=
-```
-
-4つすべてが設定されている場合のみR2を使用します。4つすべて未設定ならローカルの `tools/highlight-analyzer/output/<vodId>.json` を使用します。一部だけ設定されている場合は設定ミスとしてエラーになります。
-
-ローカル解析済みJSONをR2へ初期投入する場合:
-
-```powershell
-pnpm --filter api highlight:r2-upload -- --dry-run
-pnpm --filter api highlight:r2-upload
-```
-
-`--dry-run` はローカルJSONの検証とupload対象表示だけを行い、R2へは書き込みません。通常実行では `tools/highlight-analyzer/output/<numericVodId>.json` のうち、JSON parse、`vodId`一致、`momentCandidates` validationに成功したものを `highlights/<vodId>/result.json` へ上書きuploadします。
-
-thumbnail配信:
-
-```text
-GET /highlights/vods/:vodId/thumbnails/:timestampSeconds
-```
-
-R2 bucketはprivateのままにし、ブラウザへR2 URLを直接返しません。`/moments` はthumbnailが存在するmomentだけ `thumbnailUrl` としてAPIのrelative pathを返します。APIは1つのVODにつき `highlights/<vodId>/thumbnails/` をlistして存在確認するため、momentごとのHeadObjectは行いません。
-
-WorkerはVOD解析後、`tools/highlight-worker-temp/<vodId>/video.mp4` から `ffmpeg` で480x270程度のWebP thumbnailを生成し、thumbnail保存が完了してからresult JSONを保存します。`FFMPEG_PATH` を設定するとその実行ファイルを使い、未設定時はPATH上の `ffmpeg` を使います。
-
-将来の既存アーカイブ補完用dry-run:
-
-```powershell
-pnpm --filter api highlight:enrich -- --dry-run
-pnpm --filter api highlight:enrich -- --dry-run --vod-id 2845984263
-pnpm --filter api highlight:enrich -- --dry-run --max-vods 1
-```
-
-現段階の `highlight:enrich` は対象確認用の土台だけで、VOD download、thumbnail生成、R2 uploadは行いません。
-
-一時ファイル:
-
-- `tools/highlight-worker-temp/<vodId>/video.mp4`
-- `tools/highlight-worker-temp/<vodId>/chat.json`
-
-途中失敗時は再試行しやすいよう一時ファイルを残します。成功して `<vodId>.json` の保存まで完了した場合のみ削除します。
+`pnpm --filter api highlight:enrich -- --dry-run` は既存アーカイブの補完対象を確認する。`--vod-id ID` または `--max-vods N` を付けられる。このコマンドは確認専用で、生成とアップロードは行わない。

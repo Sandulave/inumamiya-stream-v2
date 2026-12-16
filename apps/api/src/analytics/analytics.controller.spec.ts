@@ -2,11 +2,12 @@ import { type INestApplication } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
+import type { App } from 'supertest/types';
 import { AnalyticsController } from './analytics.controller';
 import { AnalyticsService } from './analytics.service';
 
 describe('Analytics API access', () => {
-  let app: INestApplication;
+  let app: INestApplication<App>;
   const token = 'server-only-test-token-'.repeat(3);
   beforeAll(async () => {
     const module = await Test.createTestingModule({

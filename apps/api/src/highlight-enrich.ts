@@ -37,11 +37,15 @@ async function bootstrap() {
     const storage = app.get(HighlightStorageService);
     const { valid, invalid } = await storage.collectLocalUploadCandidates();
     const filtered = valid
-      .filter((candidate) => !options.vodId || candidate.vodId === options.vodId)
+      .filter(
+        (candidate) => !options.vodId || candidate.vodId === options.vodId,
+      )
       .slice(0, options.maxVods);
 
     console.log('[Highlight Enrich]');
-    console.log(`Mode        : ${options.dryRun ? 'dry-run' : 'not-implemented'}`);
+    console.log(
+      `Mode        : ${options.dryRun ? 'dry-run' : 'not-implemented'}`,
+    );
     console.log(`Source      : ${storage.getLocalAnalysisDirectory()}`);
     console.log(`Candidates  : ${filtered.length}`);
     console.log(`Invalid JSON: ${invalid.length}`);

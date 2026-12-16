@@ -153,10 +153,14 @@ describe('FeedbackStorageService', () => {
         ],
       })
       .mockResolvedValueOnce({
-        Body: { transformToString: () => Promise.resolve(JSON.stringify(older)) },
+        Body: {
+          transformToString: () => Promise.resolve(JSON.stringify(older)),
+        },
       })
       .mockResolvedValueOnce({
-        Body: { transformToString: () => Promise.resolve(JSON.stringify(newer)) },
+        Body: {
+          transformToString: () => Promise.resolve(JSON.stringify(newer)),
+        },
       });
     attachMockS3(service, send);
 

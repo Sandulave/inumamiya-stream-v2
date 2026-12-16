@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   Injectable,
+  Optional,
   NotFoundException,
 } from '@nestjs/common';
 import { HighlightAnalysisLoader } from './highlight-analysis.loader';
@@ -9,27 +10,60 @@ import {
   findClipsForMoment,
   isClipForVod,
   MomentClip,
+  mapClipForMoment,
 } from './highlight-clips';
-import { AppTwitchClip, TwitchService } from '../twitch/twitch.service';
+import {
+  AppTwitchClip,
+  type ArchiveClipBatch,
+  TwitchService,
+} from '../twitch/twitch.service';
 import {
   HighlightChapter,
   MomentCandidate,
+  SceneStory,
   VisualizationTimeline,
 } from './highlight-analysis.types';
+import { ArchiveLibrary, type PublicStatus } from './archive-library.service';
+import { presentedScene, scoreOf } from './archive-catalog';
+import { momentCategories } from './highlight-analysis.types';
+import { publishedThumbnails } from './archive-projection';
 import { HighlightStorageService } from './highlight-storage.service';
 
 const DEFAULT_HIGHLIGHT_BROADCASTER_LOGIN = 'inumamiya';
 
-export type HighlightMomentSort = 'timestamp' | 'audio' | 'chat' | 'clips';
+export type HighlightMomentSort =
+  'timestamp' | 'audio' | 'chat' | 'clips' | 'recommended';
 
 export type HighlightMomentQuery = {
   sort: HighlightMomentSort;
   minAudioStars?: number;
   minChatStars?: number;
   hasClips?: boolean;
+  deferClips?: boolean;
 };
 
-export type HighlightMomentResponse = {
+export type HighlightMomentResponse = Pick<
+  MomentCandidate,
+  | 'title'
+  | 'description'
+  | 'category'
+  | 'categories'
+  | 'wording'
+  | 'origin'
+  | 'topic'
+  | 'participantCount'
+  | 'importance'
+  | 'rankScore'
+  | 'evidence'
+  | 'evidenceTimes'
+  | 'reasons'
+  | 'startSeconds'
+  | 'endSeconds'
+  | 'causeSeconds'
+> & {
+  story?: SceneStory;
+  sceneVersion?: string;
+  voiceWindow?: { window: number; nearby: number };
   timestampSeconds: number;
   timestamp: string;
   playbackStartSeconds?: number;
@@ -51,10 +85,15 @@ export type HighlightMomentResponse = {
   clips: MomentClip[];
 };
 
+type ClipStatus = 'ready' | 'pending' | 'partial' | 'unavailable';
+
 export type HighlightMomentsResponse = {
   vodId: string;
   momentCount: number;
   moments: HighlightMomentResponse[];
+  status?: PublicStatus;
+  communityClips?: MomentClip[];
+  clipStatus?: ClipStatus;
 };
 
 export type HighlightTimelineResponse = {
@@ -75,22 +114,110 @@ export class HighlightsService {
     private readonly analysisLoader: HighlightAnalysisLoader,
     private readonly twitchService: TwitchService,
     private readonly storageService: HighlightStorageService,
+    @Optional() private readonly library?: ArchiveLibrary,
   ) {}
+
+  private readonly clipRequests = new Map<string, Promise<ArchiveClipBatch>>();
+  // Surface failures that occurred after a short first paint budget on the
+  // next check. Without this, a slow failing endpoint looks pending forever.
+  private readonly deferredClipErrors = new Map<
+    string,
+    Promise<ArchiveClipBatch>
+  >();
+  private async clipsForVod(
+    id: string,
+    duration?: number,
+    defer = false,
+  ): Promise<{ clips: AppTwitchClip[]; clipStatus: ClipStatus }> {
+    const when = this.library?.knownDate(id);
+    const key = when ? id + ':' + when + ':' + duration : 'channel';
+    if (this.deferredClipErrors.delete(key))
+      return { clips: [], clipStatus: 'unavailable' };
+    const retrieve = () => {
+      if (when && duration && this.twitchService.getArchiveClips) {
+        return this.twitchService.getArchiveClips(
+          DEFAULT_HIGHLIGHT_BROADCASTER_LOGIN,
+          when,
+          duration,
+        );
+      }
+      return this.twitchService
+        .getAllClipsByLogin(DEFAULT_HIGHLIGHT_BROADCASTER_LOGIN)
+        .then((clips) => ({ clips, partial: clips.length >= 1000 }));
+    };
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const task =
+        this.clipRequests.get(key) ??
+        retrieve().finally(() => this.clipRequests.delete(key));
+      this.clipRequests.set(key, task);
+      const rows = await Promise.race([
+        task,
+        new Promise<null>((resolve) => {
+          timer = setTimeout(() => resolve(null), defer ? 200 : 2500);
+        }),
+      ]);
+      if (!rows) {
+        void task.catch(() => {
+          if (this.deferredClipErrors.get(key) === task) return;
+          this.deferredClipErrors.set(key, task);
+          setTimeout(() => {
+            if (this.deferredClipErrors.get(key) === task)
+              this.deferredClipErrors.delete(key);
+          }, 10_000).unref();
+        });
+        return { clips: [], clipStatus: 'pending' };
+      }
+      return {
+        clips: rows.clips.filter(
+          (clip) =>
+            isClipForVod(clip, id) &&
+            clip.vodOffset != null &&
+            Number.isFinite(clip.vodOffset) &&
+            clip.vodOffset >= 0 &&
+            clip.vodOffset < (duration ?? Infinity) &&
+            Number.isFinite(clip.duration) &&
+            clip.duration > 0,
+        ),
+        clipStatus: rows.partial ? 'partial' : 'ready',
+      };
+    } catch {
+      return { clips: [], clipStatus: 'unavailable' };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
 
   async getVodMoments(
     vodId: string,
     query: HighlightMomentQuery,
   ): Promise<HighlightMomentsResponse> {
+    this.library?.assertListed(vodId);
     const analysis = await this.analysisLoader.findByVodId(vodId);
-    const clips = (
-      await this.twitchService.getAllClipsByLogin(
-        DEFAULT_HIGHLIGHT_BROADCASTER_LOGIN,
-      )
-    ).filter((clip) => isClipForVod(clip, analysis.vodId));
-    const thumbnailTimestamps =
-      await this.storageService.listThumbnailTimestamps(analysis.vodId);
+    const [{ clips, clipStatus }, thumbnailTimestamps] = await Promise.all([
+      this.clipsForVod(
+        analysis.vodId,
+        analysis.durationSeconds,
+        query.deferClips &&
+          !!this.library &&
+          query.hasClips === undefined &&
+          query.sort !== 'clips',
+      ),
+      publishedThumbnails(analysis) ??
+        this.storageService
+          .listThumbnailTimestamps(analysis.vodId)
+          .catch(() => {
+            console.warn(
+              '[Highlights] Thumbnail list unavailable for VOD',
+              analysis.vodId,
+            );
+            return new Set<number>();
+          }),
+    ]);
 
-    const moments = analysis.momentCandidates
+    // Availability and editor revisions can change during clip lookup.
+    const data = this.library?.effective(analysis);
+    const moments = (data?.moments ?? analysis.momentCandidates)
       .map((candidate) =>
         this.createMomentResponse(
           analysis.vodId,
@@ -106,6 +233,13 @@ export class HighlightsService {
     return {
       vodId: analysis.vodId,
       momentCount: moments.length,
+      ...(data
+        ? {
+            status: data.status,
+            clipStatus,
+            communityClips: clips.map(mapClipForMoment),
+          }
+        : {}),
       moments,
     };
   }
@@ -114,9 +248,11 @@ export class HighlightsService {
     vodId: string,
     timestampSeconds: string,
   ): Promise<Buffer> {
+    this.library?.assertListed(vodId);
     const timestamp = this.parseThumbnailTimestamp(timestampSeconds);
     const thumbnail = await this.storageService.getThumbnail(vodId, timestamp);
 
+    this.library?.assertListed(vodId);
     if (!thumbnail) {
       throw new NotFoundException(
         `Thumbnail for vodId ${vodId} at ${timestamp} was not found`,
@@ -127,7 +263,9 @@ export class HighlightsService {
   }
 
   async getVodTimeline(vodId: string): Promise<HighlightTimelineResponse> {
+    this.library?.assertListed(vodId);
     const analysis = await this.analysisLoader.findByVodId(vodId);
+    this.library?.assertListed(vodId, analysis);
     const timeline = analysis.visualizationTimeline;
 
     if (!timeline) {
@@ -142,7 +280,9 @@ export class HighlightsService {
   }
 
   async getVodChapters(vodId: string): Promise<HighlightChaptersResponse> {
+    this.library?.assertListed(vodId);
     const analysis = await this.analysisLoader.findByVodId(vodId);
+    this.library?.assertListed(vodId, analysis);
 
     return {
       vodId: analysis.vodId,
@@ -156,12 +296,17 @@ export class HighlightsService {
       return 'timestamp';
     }
 
-    if (sort === 'audio' || sort === 'chat' || sort === 'clips') {
+    if (
+      sort === 'recommended' ||
+      sort === 'audio' ||
+      sort === 'chat' ||
+      sort === 'clips'
+    ) {
       return sort;
     }
 
     throw new BadRequestException(
-      'sort must be timestamp, audio, chat, or clips',
+      'sort must be recommended, timestamp, audio, chat, or clips',
     );
   }
 
@@ -213,6 +358,14 @@ export class HighlightsService {
 
     return {
       timestampSeconds: candidate.timestampSeconds,
+      ...((candidate.category &&
+        momentCategories.includes(candidate.category)) ||
+      candidate.wording === 'editor'
+        ? {
+            ...presentedScene(candidate),
+            importance: scoreOf(candidate),
+          }
+        : {}),
       timestamp: candidate.timestamp,
       playbackStartSeconds: candidate.playbackStartSeconds,
       playbackStartTimestamp: candidate.playbackStartTimestamp,
@@ -268,6 +421,11 @@ export class HighlightsService {
     sort: HighlightMomentSort,
   ) {
     moments.sort((a, b) => {
+      if (sort === 'recommended')
+        return (
+          (b.rankScore ?? Math.max(b.audioScore, b.chatScore)) -
+          (a.rankScore ?? Math.max(a.audioScore, a.chatScore))
+        );
       if (sort === 'audio') {
         return (
           b.audioScore - a.audioScore || a.timestampSeconds - b.timestampSeconds

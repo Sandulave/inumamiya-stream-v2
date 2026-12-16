@@ -1,6 +1,8 @@
 import {
   DeleteObjectsCommand,
   GetObjectCommand,
+  type GetObjectCommandOutput,
+  type ListObjectsV2CommandOutput,
   ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
@@ -8,7 +10,9 @@ import {
 import { Injectable, InternalServerErrorException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Dirent } from 'fs';
+import { createHash } from 'node:crypto';
 import { statSync } from 'fs';
+import { Readable } from 'node:stream';
 import {
   mkdir,
   readFile,
@@ -19,7 +23,67 @@ import {
 } from 'fs/promises';
 import { dirname, join, resolve } from 'path';
 import { HighlightAnalysis } from './highlight-analysis.types';
+import { retainRevision, RevisionUnavailable } from './r2-revision';
 import { parseHighlightAnalysisJson } from './highlight-analysis.validation';
+
+const MAX_RESULT_BYTES = 8 * 1024 * 1024;
+const MAX_THUMBNAIL_BYTES = 2 * 1024 * 1024;
+
+// The Node S3 handler returns a stream once it receives the headers. Limit
+// both the bytes actually received (including chunked bodies) and read time.
+async function boundedBody(response: GetObjectCommandOutput, limit: number) {
+  const stream = response.Body;
+  if (!(stream instanceof Readable)) throw new Error('Missing R2 stream');
+  const timer = setTimeout(() => {
+    stream.destroy(new Error('R2 body timed out'));
+  }, 30000);
+  timer.unref();
+  try {
+    const declared = response.ContentLength;
+    if (
+      declared !== undefined &&
+      (!Number.isSafeInteger(declared) || declared <= 0 || declared > limit)
+    )
+      throw new Error('Invalid R2 object size');
+    const chunks: Buffer[] = [];
+    let total = 0;
+    for await (const part of stream as AsyncIterable<Uint8Array>) {
+      total += part.byteLength;
+      if (total > limit) throw new Error('R2 body exceeds limit');
+      chunks.push(Buffer.isBuffer(part) ? part : Buffer.from(part));
+    }
+    if (!total || (declared !== undefined && total !== declared))
+      throw new Error('Incomplete R2 body');
+    return Buffer.concat(chunks, total);
+  } finally {
+    clearTimeout(timer);
+    if (!stream.destroyed) stream.destroy();
+  }
+}
+
+// The migration CLI predates the worker and has a separate explicit write
+// path. A worker always supplies a guard, including for an absent result.
+export class PublicationConflict extends Error {
+  constructor() {
+    super('R2 publication changed');
+  }
+}
+
+export type PublicationGuard = { expectedEtag: string | null };
+
+export function publicationGuard(ref?: { etag?: string }): PublicationGuard {
+  if (!ref) return { expectedEtag: null };
+  return { expectedEtag: checkedEtag(ref.etag) };
+}
+
+function checkedEtag(tag: string | undefined) {
+  if (
+    !tag ||
+    !/^(?:"[A-Za-z0-9._:-]{1,160}"|[A-Za-z0-9._:-]{1,160})$/.test(tag)
+  )
+    throw new InternalServerErrorException('Missing or invalid R2 revision');
+  return tag;
+}
 
 type R2Config = {
   endpoint: string;
@@ -31,6 +95,8 @@ type R2Config = {
 export type AnalysisRef = {
   vodId: string;
   ref: string;
+  etag?: string;
+  localCoverage?: { durationSeconds?: number; timelineSeconds?: number | null };
 };
 
 export type LocalAnalysisCandidate = {
@@ -48,8 +114,15 @@ export type LocalAnalysisInvalidFile = {
 @Injectable()
 export class HighlightStorageService {
   private s3Client: S3Client | null = null;
+  private previewDirectory?: string;
 
   constructor(private readonly configService: ConfigService) {}
+
+  static forPreview(directory: string): HighlightStorageService {
+    const storage = new HighlightStorageService(new ConfigService());
+    storage.previewDirectory = directory;
+    return storage;
+  }
 
   getAnalysisObjectKey(vodId: string): string {
     return `highlights/${vodId}/result.json`;
@@ -85,6 +158,7 @@ export class HighlightStorageService {
   }
 
   getLocalAnalysisDirectory(): string {
+    if (this.previewDirectory) return this.previewDirectory;
     const configured = this.configService.get<string>('HIGHLIGHT_ANALYSIS_DIR');
 
     if (configured) {
@@ -105,7 +179,7 @@ export class HighlightStorageService {
     localDirectory = this.getLocalAnalysisDirectory(),
   ): Promise<HighlightAnalysis | null> {
     if (this.isR2Enabled()) {
-      return this.getR2Analysis(vodId);
+      return (await this.getR2Revision(vodId))?.analysis ?? null;
     }
 
     return this.getLocalAnalysis(vodId, localDirectory);
@@ -116,7 +190,7 @@ export class HighlightStorageService {
     localDirectory = this.getLocalAnalysisDirectory(),
   ): Promise<boolean> {
     if (this.isR2Enabled()) {
-      return (await this.getR2Analysis(vodId)) !== null;
+      return (await this.getR2Revision(vodId)) !== null;
     }
 
     try {
@@ -130,13 +204,16 @@ export class HighlightStorageService {
     vodId: string,
     raw: string,
     localDirectory = this.getLocalAnalysisDirectory(),
+    guard?: PublicationGuard,
+    confirm?: () => Promise<void>,
   ): Promise<string> {
     parseHighlightAnalysisJson(raw, this.describeAnalysisRef(vodId), vodId);
 
     if (this.isR2Enabled()) {
-      return this.putR2AnalysisJson(vodId, raw);
+      return this.putR2AnalysisJson(vodId, raw, guard, confirm);
     }
 
+    await confirm?.();
     return this.putLocalAnalysisJson(vodId, raw, localDirectory);
   }
 
@@ -161,6 +238,8 @@ export class HighlightStorageService {
     localDirectory = this.getLocalAnalysisDirectory(),
   ): Promise<string[]> {
     if (this.isR2Enabled()) {
+      if (this.configService.get<string>('HIGHLIGHT_R2_HISTORY_DIR'))
+        throw new RevisionUnavailable();
       return this.deleteR2AnalysisPrefix(vodId);
     }
 
@@ -182,9 +261,14 @@ export class HighlightStorageService {
       return this.putR2Thumbnail(vodId, timestamp, data);
     }
 
-    const filePath = this.getLocalThumbnailPath(vodId, timestamp, localDirectory);
+    const filePath = this.getLocalThumbnailPath(
+      vodId,
+      timestamp,
+      localDirectory,
+    );
     await mkdir(dirname(filePath), { recursive: true });
-    await writeFile(filePath, data);
+    await writeFile(filePath + '.tmp', data);
+    await rename(filePath + '.tmp', filePath);
 
     return filePath;
   }
@@ -326,12 +410,19 @@ export class HighlightStorageService {
       const filePath = join(localDirectory, entry.name);
 
       try {
-        parseHighlightAnalysisJson(
-          await readFile(filePath, 'utf8'),
-          filePath,
+        const raw = await readFile(filePath, 'utf8');
+        const analysis = parseHighlightAnalysisJson(raw, filePath, vodId);
+        refs.push({
+          etag: 'local:' + createHash('sha256').update(raw).digest('hex'),
           vodId,
-        );
-        refs.push({ vodId, ref: filePath });
+          ref: filePath,
+          localCoverage: {
+            durationSeconds: analysis.durationSeconds,
+            timelineSeconds: analysis.visualizationTimeline
+              ? (analysis.visualizationTimeline.durationSeconds ?? null)
+              : undefined,
+          },
+        });
       } catch {
         // Invalid local files are ignored for completion/obsolete decisions.
       }
@@ -343,14 +434,15 @@ export class HighlightStorageService {
   private async readLocalEntries(localDirectory: string): Promise<Dirent[]> {
     try {
       return await readdir(localDirectory, { withFileTypes: true });
-    } catch {
-      return [];
+    } catch (error) {
+      if (isNodeError(error) && error.code === 'ENOENT') return [];
+      throw error;
     }
   }
 
-  private async getR2Analysis(
+  async getR2Revision(
     vodId: string,
-  ): Promise<HighlightAnalysis | null> {
+  ): Promise<{ analysis: HighlightAnalysis; etag?: string } | null> {
     const key = this.getAnalysisObjectKey(vodId);
 
     try {
@@ -360,15 +452,12 @@ export class HighlightStorageService {
           Key: key,
         }),
       );
-      const raw = await response.Body?.transformToString();
-
-      if (!raw) {
-        throw new InternalServerErrorException(
-          `R2 object body was empty: ${key}`,
-        );
-      }
-
-      return parseHighlightAnalysisJson(raw, key, vodId);
+      const bytes = await boundedBody(response, MAX_RESULT_BYTES);
+      const raw = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+      return {
+        analysis: parseHighlightAnalysisJson(raw, key, vodId),
+        etag: response.ETag,
+      };
     } catch (error) {
       if (isMissingObjectError(error)) {
         return null;
@@ -383,19 +472,77 @@ export class HighlightStorageService {
     }
   }
 
-  private async putR2AnalysisJson(vodId: string, raw: string): Promise<string> {
+  private async protectRevision(directory: string, vod: string, tag: string) {
+    const { endpoint, bucket } = this.getRequiredR2Config();
+    try {
+      const response = await this.getS3Client().send(
+        new GetObjectCommand({
+          Bucket: bucket,
+          Key: this.getAnalysisObjectKey(vod),
+          IfMatch: tag,
+        }),
+      );
+      const bytes = await boundedBody(response, MAX_RESULT_BYTES);
+      if (response.ETag !== tag) throw new PublicationConflict();
+      await retainRevision(
+        directory,
+        endpoint + '\n' + bucket,
+        vod,
+        tag,
+        bytes,
+        Number(
+          this.configService.get<string>('HIGHLIGHT_MIN_FREE_MIB') ?? 1024,
+        ),
+      );
+    } catch (error) {
+      if (
+        error instanceof PublicationConflict ||
+        isMissingObjectError(error) ||
+        isConflict(error)
+      )
+        throw new PublicationConflict();
+      throw new RevisionUnavailable();
+    }
+  }
+
+  private async putR2AnalysisJson(
+    vodId: string,
+    raw: string,
+    guard?: PublicationGuard,
+    confirm?: () => Promise<void>,
+  ): Promise<string> {
+    if (Buffer.byteLength(raw) > MAX_RESULT_BYTES)
+      throw new InternalServerErrorException('R2 result too large');
+    const condition = !guard
+      ? {}
+      : guard.expectedEtag === null
+        ? { IfNoneMatch: '*' }
+        : {
+            IfMatch: checkedEtag(guard.expectedEtag),
+          };
     const key = this.getAnalysisObjectKey(vodId);
+    const history = this.configService.get<string>('HIGHLIGHT_R2_HISTORY_DIR');
+    if (history) {
+      if (!guard) throw new RevisionUnavailable();
+      if (guard.expectedEtag !== null)
+        await this.protectRevision(history, vodId, guard.expectedEtag);
+    }
+    // Run the last Twitch / pause / cancellation checks after slow disk or
+    // R2 work and retain the same write precondition right up to the PUT.
+    await confirm?.();
 
     try {
       await this.getS3Client().send(
         new PutObjectCommand({
           Bucket: this.getRequiredR2Config().bucket,
           Key: key,
+          ...condition,
           Body: raw,
           ContentType: 'application/json; charset=utf-8',
         }),
       );
     } catch (error) {
+      if (guard && isConflict(error)) throw new PublicationConflict();
       throw new InternalServerErrorException(
         `R2 analysis upload failed: ${key}`,
         {
@@ -413,12 +560,15 @@ export class HighlightStorageService {
     data: Buffer,
   ): Promise<string> {
     const key = this.getThumbnailObjectKey(vodId, timestampSeconds);
+    if (data.length > MAX_THUMBNAIL_BYTES)
+      throw new InternalServerErrorException('R2 thumbnail too large');
 
     try {
       await this.getS3Client().send(
         new PutObjectCommand({
           Bucket: this.getRequiredR2Config().bucket,
           Key: key,
+          IfNoneMatch: '*',
           Body: data,
           ContentType: 'image/webp',
         }),
@@ -446,15 +596,7 @@ export class HighlightStorageService {
           Key: key,
         }),
       );
-      const bytes = await response.Body?.transformToByteArray();
-
-      if (!bytes) {
-        throw new InternalServerErrorException(
-          `R2 thumbnail body was empty: ${key}`,
-        );
-      }
-
-      return Buffer.from(bytes);
+      return await boundedBody(response, MAX_THUMBNAIL_BYTES);
     } catch (error) {
       if (isMissingObjectError(error)) {
         return null;
@@ -470,6 +612,7 @@ export class HighlightStorageService {
   private async listR2AnalysisRefs(): Promise<AnalysisRef[]> {
     const config = this.getRequiredR2Config();
     const refs = new Map<string, AnalysisRef>();
+    const seenTokens = new Set<string>();
     let continuationToken: string | undefined;
 
     do {
@@ -481,6 +624,7 @@ export class HighlightStorageService {
         }),
       );
 
+      continuationToken = nextPageToken(response, seenTokens);
       for (const object of response.Contents ?? []) {
         const key = object.Key;
 
@@ -491,13 +635,13 @@ export class HighlightStorageService {
         const match = key.match(/^highlights\/(\d+)\/result\.json$/);
 
         if (match) {
-          refs.set(match[1], { vodId: match[1], ref: key });
+          if (refs.has(match[1]))
+            throw new InternalServerErrorException(
+              'Repeated R2 result in listing',
+            );
+          refs.set(match[1], { vodId: match[1], ref: key, etag: object.ETag });
         }
       }
-
-      continuationToken = response.IsTruncated
-        ? response.NextContinuationToken
-        : undefined;
     } while (continuationToken);
 
     return [...refs.values()].sort((a, b) => a.vodId.localeCompare(b.vodId));
@@ -506,7 +650,10 @@ export class HighlightStorageService {
   private async deleteR2AnalysisPrefix(vodId: string): Promise<string[]> {
     const config = this.getRequiredR2Config();
     const prefix = this.getAnalysisPrefix(vodId);
-    const deleted: string[] = [];
+    // Validate the entire listing before sending any delete. Deleting one
+    // page at a time could partially remove a VOD when pagination fails.
+    const keys = new Set<string>();
+    const seenTokens = new Set<string>();
     let continuationToken: string | undefined;
 
     do {
@@ -517,52 +664,43 @@ export class HighlightStorageService {
           ContinuationToken: continuationToken,
         }),
       );
-      const objects = (response.Contents ?? [])
-        .map((object) => object.Key)
-        .filter((key): key is string => typeof key === 'string');
-
-      for (let index = 0; index < objects.length; index += 1000) {
-        const chunk = objects.slice(index, index + 1000);
-
-        if (chunk.length === 0) {
-          continue;
+      continuationToken = nextPageToken(response, seenTokens);
+      for (const { Key } of response.Contents ?? []) {
+        if (!Key?.startsWith(prefix)) {
+          throw new InternalServerErrorException(
+            'Unexpected key in R2 VOD listing',
+          );
         }
-
-        await this.getS3Client().send(
-          new DeleteObjectsCommand({
-            Bucket: config.bucket,
-            Delete: {
-              Objects: chunk.map((Key) => ({ Key })),
-              Quiet: true,
-            },
-          }),
-        );
-        deleted.push(...chunk);
+        keys.add(Key);
       }
-
-      continuationToken = response.IsTruncated
-        ? response.NextContinuationToken
-        : undefined;
     } while (continuationToken);
 
-    if (deleted.length === 0) {
-      const key = this.getAnalysisObjectKey(vodId);
-      await this.getS3Client().send(
+    const objects = [...keys];
+    for (let index = 0; index < objects.length; index += 1000) {
+      const chunk = objects.slice(index, index + 1000);
+      const result = await this.getS3Client().send(
         new DeleteObjectsCommand({
           Bucket: config.bucket,
-          Delete: { Objects: [{ Key: key }], Quiet: true },
+          Delete: {
+            Objects: chunk.map((Key) => ({ Key })),
+            Quiet: true,
+          },
         }),
       );
-      deleted.push(key);
+      if (result.Errors?.length) {
+        throw new InternalServerErrorException(
+          `R2 returned ${result.Errors.length} deletion errors for ${prefix}`,
+        );
+      }
     }
-
-    return deleted;
+    return objects;
   }
 
   private async listR2ThumbnailTimestamps(vodId: string): Promise<Set<number>> {
     const config = this.getRequiredR2Config();
     const prefix = this.getThumbnailPrefix(vodId);
     const timestamps = new Set<number>();
+    const seenTokens = new Set<string>();
     let continuationToken: string | undefined;
 
     do {
@@ -574,6 +712,7 @@ export class HighlightStorageService {
         }),
       );
 
+      continuationToken = nextPageToken(response, seenTokens);
       for (const object of response.Contents ?? []) {
         const key = object.Key;
 
@@ -589,10 +728,6 @@ export class HighlightStorageService {
           timestamps.add(Number(match[1]));
         }
       }
-
-      continuationToken = response.IsTruncated
-        ? response.NextContinuationToken
-        : undefined;
     } while (continuationToken);
 
     return timestamps;
@@ -604,6 +739,11 @@ export class HighlightStorageService {
       this.s3Client = new S3Client({
         region: 'auto',
         endpoint: config.endpoint,
+        requestHandler: {
+          connectionTimeout: 5000,
+          requestTimeout: 30000,
+          throwOnRequestTimeout: true,
+        },
         credentials: {
           accessKeyId: config.accessKeyId,
           secretAccessKey: config.secretAccessKey,
@@ -625,6 +765,7 @@ export class HighlightStorageService {
   }
 
   private getR2ConfigOrNull(): R2Config | null {
+    if (this.previewDirectory) return null;
     const endpoint = this.configService.get<string>('R2_ENDPOINT');
     const accessKeyId = this.configService.get<string>('R2_ACCESS_KEY_ID');
     const secretAccessKey = this.configService.get<string>(
@@ -697,18 +838,26 @@ export class HighlightStorageService {
   }
 }
 
+function isConflict(error: unknown): boolean {
+  if (!isRecord(error)) return false;
+  const status = isRecord(error.$metadata)
+    ? error.$metadata.httpStatusCode
+    : undefined;
+  return (
+    status === 409 ||
+    status === 412 ||
+    error.name === 'PreconditionFailed' ||
+    error.name === 'ConditionalRequestConflict'
+  );
+}
+
 function isMissingObjectError(error: unknown): boolean {
   if (!isRecord(error)) {
     return false;
   }
 
-  const metadata = isRecord(error.$metadata) ? error.$metadata : undefined;
-
-  return (
-    error.name === 'NoSuchKey' ||
-    error.name === 'NotFound' ||
-    metadata?.httpStatusCode === 404
-  );
+  // A proxy 404 or NoSuchBucket must not withdraw a published VOD.
+  return error.name === 'NoSuchKey' || error.name === 'NotFound';
 }
 
 function isNodeError(error: unknown): error is NodeJS.ErrnoException {
@@ -721,4 +870,27 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function nextPageToken(
+  response: ListObjectsV2CommandOutput,
+  seen: Set<string>,
+): string | undefined {
+  if (
+    typeof response.IsTruncated !== 'boolean' ||
+    (response.KeyCount !== undefined &&
+      response.KeyCount !== (response.Contents?.length ?? 0)) ||
+    (!response.IsTruncated && response.NextContinuationToken) ||
+    response.Contents?.some((entry) => !entry.Key)
+  )
+    throw new InternalServerErrorException('Invalid R2 listing');
+  if (!response.IsTruncated) return undefined;
+  const token = response.NextContinuationToken;
+  if (!token || seen.has(token)) {
+    throw new InternalServerErrorException(
+      'R2 listing ended with a missing or repeated page token',
+    );
+  }
+  seen.add(token);
+  return token;
 }

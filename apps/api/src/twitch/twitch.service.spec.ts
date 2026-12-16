@@ -5,6 +5,10 @@ import { TwitchService } from './twitch.service';
 describe('TwitchService', () => {
   let service: TwitchService;
   const fetchMock = jest.fn();
+  function requestUrl(index: number) {
+    const calls = fetchMock.mock.calls as [string, RequestInit][];
+    return new URL(calls[index][0]);
+  }
 
   const configServiceMock = {
     get: jest.fn(),
@@ -35,6 +39,92 @@ describe('TwitchService', () => {
     expect(service).toBeDefined();
   });
 
+  it('shares a single token request between live and archive lookups', async () => {
+    configServiceMock.get.mockReturnValue('test');
+    fetchMock.mockImplementation((url: string) => {
+      const response = url.includes('/oauth2/')
+        ? { access_token: 'token', expires_in: 3600 }
+        : {
+            data: url.includes('/users?')
+              ? [{ id: '42', login: 'inumamiya' }]
+              : [],
+            pagination: {},
+          };
+      return Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve(response),
+      });
+    });
+    await Promise.all([
+      service.getStreamByLogin('inumamiya'),
+      service.getAllArchiveVideosByLogin('inumamiya'),
+    ]);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    for (const [, options] of fetchMock.mock.calls as [string, RequestInit][]) {
+      expect(options.signal).toBeInstanceOf(AbortSignal);
+    }
+  });
+
+  it('allows a fresh request after a shared token failure', async () => {
+    configServiceMock.get.mockReturnValue('test');
+    fetchMock
+      .mockRejectedValueOnce(new Error('timed out'))
+      .mockResolvedValueOnce({
+        ok: true,
+        json: () =>
+          Promise.resolve({ access_token: 'retry', expires_in: 3600 }),
+      });
+    const calls = await Promise.allSettled([
+      service.getAppAccessToken(),
+      service.getAppAccessToken(),
+    ]);
+    expect(calls.map((call) => call.status)).toEqual(['rejected', 'rejected']);
+    await expect(service.getAppAccessToken()).resolves.toBe('retry');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('renews an expired token just once on 401, and bounds consecutive failures', async () => {
+    configServiceMock.get.mockReturnValue('configured');
+    const token = (value: string) => ({
+      ok: true,
+      json: () => Promise.resolve({ access_token: value, expires_in: 3600 }),
+    });
+    fetchMock
+      .mockResolvedValueOnce(token('expired'))
+      .mockResolvedValueOnce({ ok: false, status: 401 })
+      .mockResolvedValueOnce(token('fresh'))
+      .mockResolvedValueOnce({
+        ok: true,
+        json: () => Promise.resolve({ data: [] }),
+      });
+    expect(await service.getStreamByLogin('inumamiya')).toBeNull();
+    const calls = fetchMock.mock.calls as [string, RequestInit][];
+    expect(calls[3][1].headers).toMatchObject({
+      Authorization: 'Bearer fresh',
+    });
+    fetchMock
+      .mockResolvedValueOnce({ ok: false, status: 401 })
+      .mockResolvedValueOnce(token('again'))
+      .mockResolvedValueOnce({ ok: false, status: 401 });
+    await expect(service.getStreamByLogin('inumamiya')).rejects.toThrow('401');
+    expect(fetchMock).toHaveBeenCalledTimes(7);
+  });
+
+  it('carries forward the server reset time after a 429', async () => {
+    mockUserAndToken();
+    const reset = Math.ceil(Date.now() / 1000) + 120;
+    fetchMock.mockResolvedValueOnce(
+      new Response(null, {
+        status: 429,
+        headers: { 'ratelimit-reset': String(reset) },
+      }),
+    );
+    await expect(service.getStreamByLogin('inumamiya')).rejects.toMatchObject({
+      retryAt: reset * 1000,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   function mockUserAndToken() {
     jest.spyOn(service, 'getUserByLogin').mockResolvedValue({
       id: 'user-id',
@@ -53,7 +143,7 @@ describe('TwitchService', () => {
     mockUserAndToken();
     fetchMock.mockResolvedValue({
       ok: true,
-      json: async () => ({
+      json: jest.fn().mockResolvedValue({
         data: [
           { id: 'clip1', view_count: 30 },
           { id: 'clip2', view_count: 20 },
@@ -68,7 +158,7 @@ describe('TwitchService', () => {
       undefined,
       'views',
     );
-    const requestedUrl = new URL(fetchMock.mock.calls[0][0] as string);
+    const requestedUrl = requestUrl(0);
 
     expect(requestedUrl.searchParams.get('first')).toBe('6');
     expect(requestedUrl.searchParams.get('after')).toBeNull();
@@ -85,14 +175,14 @@ describe('TwitchService', () => {
     mockUserAndToken();
     fetchMock.mockResolvedValueOnce({
       ok: true,
-      json: async () => ({
+      json: jest.fn().mockResolvedValue({
         data: [{ id: 'clip1' }],
         pagination: { cursor: 'raw-next' },
       }),
     });
     fetchMock.mockResolvedValueOnce({
       ok: true,
-      json: async () => ({
+      json: jest.fn().mockResolvedValue({
         data: [{ id: 'clip2' }],
         pagination: { cursor: 'raw-third' },
       }),
@@ -110,7 +200,7 @@ describe('TwitchService', () => {
       firstPage.pagination.cursor,
       'views',
     );
-    const requestedUrl = new URL(fetchMock.mock.calls[1][0] as string);
+    const requestedUrl = requestUrl(1);
 
     expect(requestedUrl.searchParams.get('after')).toBe('raw-next');
   });
@@ -119,7 +209,7 @@ describe('TwitchService', () => {
     mockUserAndToken();
     fetchMock.mockResolvedValue({
       ok: true,
-      json: async () => ({
+      json: jest.fn().mockResolvedValue({
         data: [
           { id: 'clip3', created_at: '2026-08-10T00:00:00Z' },
           { id: 'clip1', created_at: '2026-08-12T00:00:00Z' },
@@ -134,7 +224,7 @@ describe('TwitchService', () => {
     });
 
     const result = await service.getClipsByLogin('inumamiya', 6);
-    const requestedUrl = new URL(fetchMock.mock.calls[0][0] as string);
+    const requestedUrl = requestUrl(0);
 
     expect(requestedUrl.searchParams.get('first')).toBe('100');
     expect(requestedUrl.searchParams.get('started_at')).toBeTruthy();
@@ -157,21 +247,21 @@ describe('TwitchService', () => {
     mockUserAndToken();
     fetchMock.mockResolvedValueOnce({
       ok: true,
-      json: async () => ({
+      json: jest.fn().mockResolvedValue({
         data: [{ id: 'clip1', created_at: '2026-08-10T00:00:00Z' }],
         pagination: { cursor: 'window-next' },
       }),
     });
     fetchMock.mockResolvedValueOnce({
       ok: true,
-      json: async () => ({
+      json: jest.fn().mockResolvedValue({
         data: [{ id: 'clip2', created_at: '2026-08-11T00:00:00Z' }],
         pagination: {},
       }),
     });
 
     const result = await service.getClipsByLogin('inumamiya', 2);
-    const secondUrl = new URL(fetchMock.mock.calls[1][0] as string);
+    const secondUrl = requestUrl(1);
 
     expect(secondUrl.searchParams.get('after')).toBe('window-next');
     expect(result.data.map((clip) => clip.id)).toEqual(['clip2', 'clip1']);
@@ -181,7 +271,7 @@ describe('TwitchService', () => {
     mockUserAndToken();
     fetchMock.mockResolvedValueOnce({
       ok: true,
-      json: async () => ({
+      json: jest.fn().mockResolvedValue({
         data: [
           { id: 'clip1', created_at: '2026-08-12T00:00:00Z' },
           { id: 'clip2', created_at: '2026-08-11T00:00:00Z' },
@@ -191,7 +281,7 @@ describe('TwitchService', () => {
     });
     fetchMock.mockResolvedValueOnce({
       ok: true,
-      json: async () => ({
+      json: jest.fn().mockResolvedValue({
         data: [
           { id: 'clip2', created_at: '2026-08-11T00:00:00Z' },
           { id: 'clip3', created_at: '2026-08-10T00:00:00Z' },
@@ -223,7 +313,7 @@ describe('TwitchService', () => {
     mockUserAndToken();
     fetchMock.mockResolvedValue({
       ok: true,
-      json: async () => ({
+      json: jest.fn().mockResolvedValue({
         data: [{ id: 'clip1' }],
         pagination: { cursor: 'raw-next' },
       }),
@@ -250,7 +340,7 @@ describe('TwitchService', () => {
     mockUserAndToken();
     fetchMock.mockResolvedValueOnce({
       ok: true,
-      json: async () => ({
+      json: jest.fn().mockResolvedValue({
         data: [
           {
             id: 'clip1',
@@ -275,7 +365,7 @@ describe('TwitchService', () => {
     });
     fetchMock.mockResolvedValueOnce({
       ok: true,
-      json: async () => ({
+      json: jest.fn().mockResolvedValue({
         data: [
           {
             id: 'clip2',
@@ -300,8 +390,8 @@ describe('TwitchService', () => {
     });
 
     const result = await service.getAllClipsByLogin('inumamiya');
-    const firstUrl = new URL(fetchMock.mock.calls[0][0] as string);
-    const secondUrl = new URL(fetchMock.mock.calls[1][0] as string);
+    const firstUrl = requestUrl(0);
+    const secondUrl = requestUrl(1);
 
     expect(firstUrl.searchParams.get('broadcaster_id')).toBe('user-id');
     expect(firstUrl.searchParams.get('first')).toBe('100');
@@ -328,7 +418,7 @@ describe('TwitchService', () => {
     mockUserAndToken();
     fetchMock.mockResolvedValue({
       ok: true,
-      json: async () => ({
+      json: jest.fn().mockResolvedValue({
         data: [],
         pagination: { cursor: 'still-more' },
       }),
@@ -343,7 +433,7 @@ describe('TwitchService', () => {
     mockUserAndToken();
     fetchMock.mockResolvedValue({
       ok: true,
-      json: async () => ({
+      json: jest.fn().mockResolvedValue({
         data: [{ id: 'video1' }],
         pagination: { cursor: 'next-videos' },
       }),
@@ -354,7 +444,7 @@ describe('TwitchService', () => {
       6,
       'after-videos',
     );
-    const requestedUrl = new URL(fetchMock.mock.calls[0][0] as string);
+    const requestedUrl = requestUrl(0);
 
     expect(requestedUrl.searchParams.get('first')).toBe('6');
     expect(requestedUrl.searchParams.get('after')).toBe('after-videos');
@@ -372,7 +462,7 @@ describe('TwitchService', () => {
     mockUserAndToken();
     fetchMock.mockResolvedValue({
       ok: true,
-      json: async () => ({
+      json: jest.fn().mockResolvedValue({
         data: [{ id: 'video1', view_count: 100 }],
         pagination: { cursor: 'next-videos' },
       }),
@@ -384,7 +474,7 @@ describe('TwitchService', () => {
       undefined,
       'views',
     );
-    const requestedUrl = new URL(fetchMock.mock.calls[0][0] as string);
+    const requestedUrl = requestUrl(0);
 
     expect(requestedUrl.searchParams.get('sort')).toBe('views');
     expect(result.sort).toBe('views');
@@ -395,10 +485,10 @@ describe('TwitchService', () => {
     mockUserAndToken();
     fetchMock.mockResolvedValueOnce({
       ok: true,
-      json: async () => ({
+      json: jest.fn().mockResolvedValue({
         data: [
           {
-            id: 'video1',
+            id: '111',
             stream_id: 'stream1',
             user_id: 'user-id',
             user_login: 'inumamiya',
@@ -420,10 +510,10 @@ describe('TwitchService', () => {
     });
     fetchMock.mockResolvedValueOnce({
       ok: true,
-      json: async () => ({
+      json: jest.fn().mockResolvedValue({
         data: [
           {
-            id: 'video2',
+            id: '222',
             stream_id: 'stream2',
             user_id: 'user-id',
             user_login: 'inumamiya',
@@ -445,28 +535,190 @@ describe('TwitchService', () => {
     });
 
     const result = await service.getAllArchiveVideosByLogin('inumamiya');
-    const firstUrl = new URL(fetchMock.mock.calls[0][0] as string);
-    const secondUrl = new URL(fetchMock.mock.calls[1][0] as string);
+    const firstUrl = requestUrl(0);
+    const secondUrl = requestUrl(1);
 
     expect(firstUrl.searchParams.get('first')).toBe('100');
     expect(firstUrl.searchParams.get('type')).toBe('archive');
     expect(firstUrl.searchParams.get('sort')).toBe('time');
     expect(firstUrl.searchParams.get('after')).toBeNull();
     expect(secondUrl.searchParams.get('after')).toBe('next-videos');
-    expect(result.map((video) => video.id)).toEqual(['video1', 'video2']);
+    expect(result.map((video) => video.id)).toEqual(['111', '222']);
     expect(result[0]).toMatchObject({
-      id: 'video1',
+      id: '111',
       streamId: 'stream1',
       userLogin: 'inumamiya',
       createdAt: '2026-08-15T00:00:00Z',
     });
   });
 
+  it.each([
+    { data: null, pagination: {} },
+    { data: [] },
+    { data: [], pagination: { cursor: 1 } },
+    { data: [{ title: 'missing identity' }], pagination: {} },
+    {
+      data: [
+        {
+          id: '123',
+          type: 'archive',
+          title: 'foreign',
+          duration: '1h',
+          created_at: '2026-01-01',
+          user_id: 'other',
+          user_login: 'inumamiya',
+        },
+      ],
+      pagination: {},
+    },
+  ])('fails closed on malformed or foreign archive pages', async (page) => {
+    mockUserAndToken();
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      json: () => Promise.resolve(page),
+    });
+    await expect(
+      service.getAllArchiveVideosByLogin('inumamiya'),
+    ).rejects.toThrow('Invalid Twitch archive');
+  });
+
+  it('does not treat malformed live information as offline', async () => {
+    mockUserAndToken();
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      json: () => Promise.resolve({ data: {} }),
+    });
+    await expect(service.getStreamByLogin('inumamiya')).rejects.toThrow(
+      'Invalid Twitch stream',
+    );
+  });
+
+  it('checks the owner, live status, stream and duration before publication', async () => {
+    mockUserAndToken();
+    const row = {
+      id: '314',
+      stream_id: '700',
+      type: 'archive',
+      title: 'test',
+      duration: '2m',
+      created_at: '2026-01-01',
+      user_id: 'user-id',
+      user_login: 'inumamiya',
+    };
+    const live = jest
+      .spyOn(service, 'getStreamByLogin')
+      .mockResolvedValue(null);
+    for (const current of [
+      row,
+      row,
+      { ...row, duration: '3m' },
+      { ...row, user_id: 'other' },
+      { ...row, stream_id: '701' },
+      row,
+    ]) {
+      fetchMock.mockResolvedValueOnce({
+        ok: true,
+        json: () => Promise.resolve({ data: [current], pagination: {} }),
+      });
+    }
+    const [video] = await service.getAllArchiveVideosByLogin('inumamiya');
+    await expect(service.confirmArchive(video)).resolves.toBe(true);
+    for (let i = 0; i < 3; i++)
+      await expect(service.confirmArchive(video)).resolves.toBe(false);
+    live.mockResolvedValue({ id: '700' } as NonNullable<
+      Awaited<ReturnType<TwitchService['getStreamByLogin']>>
+    >);
+    await expect(service.confirmArchive(video)).resolves.toBe(false);
+  });
+
+  it('shares recent clips across VODs including a clip made several days after a stream', async () => {
+    mockUserAndToken();
+    const now = Date.UTC(2026, 1, 10, 12);
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(now);
+    try {
+      const late = {
+        video_id: '132',
+        id: 'after',
+        created_at: '2026-01-05T19:30:00Z',
+        duration: 10,
+        vod_offset: 20,
+      };
+      fetchMock.mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve({ data: [late, late], pagination: {} }),
+      });
+      const load = (when: string) =>
+        service.getArchiveClips('inumamiya', when, 3600);
+      const first = await Promise.all([
+        load('2026-01-01T00:00:00Z'),
+        load('2026-01-03T00:00:00Z'),
+      ]);
+      expect(first[0]).toMatchObject({
+        clips: [{ id: 'after', vodOffset: 20, videoId: '132' }],
+        partial: false,
+      });
+      expect(first[1]).toEqual(first[0]);
+      await load('2026-01-04T00:00:00Z');
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(Date.parse(requestUrl(0).searchParams.get('started_at')!)).toBe(
+        Date.UTC(2026, 1, 10) - 63 * 86400000,
+      );
+      expect(Date.parse(requestUrl(0).searchParams.get('ended_at')!)).toBe(now);
+      await expect(load('bad')).resolves.toEqual({ clips: [], partial: false });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      clock.mockReturnValue(now + 610000);
+      await load('2026-01-03T00:00:00Z');
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('bounds a full clip window to ten pages with a fallback for the original broadcast', async () => {
+    mockUserAndToken();
+    let n = 0;
+    fetchMock.mockImplementation(() =>
+      Promise.resolve({
+        ok: true,
+        json: () =>
+          Promise.resolve({
+            data: [{ id: String(++n) }],
+            pagination: { cursor: String(n) },
+          }),
+      }),
+    );
+    const when = new Date(Date.now() - 17 * 86400000).toISOString();
+    const result = await service.getArchiveClips('inumamiya', when, 3600);
+    expect(result.partial).toBe(true);
+    expect(result.clips).toHaveLength(10);
+    expect(fetchMock).toHaveBeenCalledTimes(10);
+    expect(requestUrl(3).searchParams.get('started_at')).toBe(when);
+    expect(requestUrl(3).searchParams.get('after')).toBeNull();
+  });
+  it('does not cache failures as a successful empty clip query', async () => {
+    mockUserAndToken();
+    fetchMock
+      .mockResolvedValueOnce({ ok: false, status: 503 })
+      .mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve({ data: [], pagination: {} }),
+      });
+    const load = () =>
+      service.getArchiveClips(
+        'inumamiya',
+        new Date(Date.now() - 12 * 86400000).toISOString(),
+        3600,
+      );
+    await expect(load()).rejects.toThrow('503');
+    await expect(load()).resolves.toEqual({ clips: [], partial: false });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it('should stop archive pagination when Twitch repeats a cursor', async () => {
     mockUserAndToken();
     fetchMock.mockResolvedValue({
       ok: true,
-      json: async () => ({
+      json: jest.fn().mockResolvedValue({
         data: [],
         pagination: { cursor: 'same-cursor' },
       }),

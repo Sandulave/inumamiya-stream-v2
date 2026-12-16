@@ -11,6 +11,7 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { audienceVersion } from './audience-schema';
 
 const DAY_MS = 86_400_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -91,7 +92,11 @@ export class AnalyticsService implements OnModuleDestroy {
         ) {
           throw new Error('Invalid referrer');
         }
-        referrer = url.hostname.toLowerCase();
+        referrer = ['discord.com', 'www.twitch.tv', 'x.com', 't.co'].includes(
+          url.hostname,
+        )
+          ? url.hostname
+          : 'other';
       } catch {
         throw new BadRequestException('Invalid referrer');
       }
@@ -114,7 +119,7 @@ export class AnalyticsService implements OnModuleDestroy {
       now,
       analyticsDay(now),
       body.path,
-      body.title.replace(/\p{Cc}/gu, '').trim(),
+      body.path === '/' ? 'トップページ' : 'アーカイブ',
       session,
       referrer,
       String(body.device),
@@ -206,12 +211,18 @@ export class AnalyticsService implements OnModuleDestroy {
       const path =
         this.config.get<string>('ANALYTICS_DB_PATH') ??
         resolve(process.cwd(), 'data', 'analytics.sqlite');
-      if (path !== ':memory:')
-        mkdirSync(dirname(resolve(path)), { recursive: true });
-      this.database = new DatabaseSync(path);
-      this.database.exec(`
+      let db: DatabaseSync | undefined;
+      try {
+        if (!path.trim()) throw new Error('Missing analytics database path');
+        if (path !== ':memory:')
+          mkdirSync(dirname(resolve(path)), { recursive: true, mode: 0o700 });
+        db = new DatabaseSync(path);
+        // A typo must not add login tables to the archive or another service's DB.
+        db.exec('PRAGMA busy_timeout=180');
+        audienceVersion(db);
+        db.exec(`
         PRAGMA journal_mode = WAL;
-        PRAGMA busy_timeout = 5000;
+        BEGIN IMMEDIATE;
         CREATE TABLE IF NOT EXISTS page_views (
           id TEXT PRIMARY KEY, occurred_at INTEGER NOT NULL, day TEXT NOT NULL,
           path TEXT NOT NULL, title TEXT NOT NULL, session TEXT NOT NULL,
@@ -221,7 +232,13 @@ export class AnalyticsService implements OnModuleDestroy {
         CREATE INDEX IF NOT EXISTS views_path_time ON page_views(path, occurred_at DESC);
         CREATE TABLE IF NOT EXISTS rate_limits (key TEXT PRIMARY KEY, count INTEGER NOT NULL, until INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        COMMIT;
       `);
+        this.database = db;
+      } catch {
+        db?.close();
+        throw new ServiceUnavailableException('Analytics storage unavailable');
+      }
     }
     return this.database;
   }
@@ -229,6 +246,12 @@ export class AnalyticsService implements OnModuleDestroy {
   private cleanup(now: number) {
     const today = analyticsDay(now);
     if (this.lastCleanupDay === today) return;
+    // The shared DB is maintained in short transactions by the audience
+    // worker. Only legacy, standalone databases still need inline cleanup.
+    if (
+      Number(this.db().prepare('PRAGMA user_version').get()?.user_version) > 0
+    )
+      return;
     this.db()
       .prepare('DELETE FROM page_views WHERE day < ?')
       .run(analyticsDay(now - 89 * DAY_MS));

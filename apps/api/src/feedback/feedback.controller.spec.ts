@@ -11,10 +11,15 @@ describe('FeedbackController', () => {
   };
   const feedbackService = {
     listPosts: jest.fn<Promise<{ posts: FeedbackPost[] }>, []>(),
-    createPost: jest.fn<Promise<FeedbackPost>, [{ name?: string; message: string }]>(),
+    createPost: jest.fn<
+      Promise<FeedbackPost>,
+      [{ name?: string; message: string }]
+    >(),
     deletePost: jest.fn<Promise<{ id: string; deleted: true }>, [string]>(),
-  } as unknown as jest.Mocked<FeedbackService>;
-  const controller = new FeedbackController(feedbackService);
+  } satisfies Pick<FeedbackService, 'listPosts' | 'createPost' | 'deletePost'>;
+  const controller = new FeedbackController(
+    feedbackService as unknown as FeedbackService,
+  );
 
   beforeEach(() => {
     jest.clearAllMocks();

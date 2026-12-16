@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { spawn } from 'child_process';
 import { HighlightChapter } from './highlight-analysis.types';
+import { toolEnvironment } from './highlight-pipeline';
 
 type RawChapterNode = {
   durationMilliseconds?: unknown;
@@ -50,20 +51,19 @@ export class HighlightChaptersService {
 
     return new Promise((resolvePromise, reject) => {
       const child = spawn(executable, args, {
-        env: process.env,
+        env: toolEnvironment(this.configService),
+        timeout: 30000,
+        windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe'],
         shell: false,
       });
       let stdout = '';
-      let stderr = '';
 
       child.stdout.setEncoding('utf8');
-      child.stderr.setEncoding('utf8');
+      child.stderr.resume();
       child.stdout.on('data', (chunk) => {
-        stdout += chunk;
-      });
-      child.stderr.on('data', (chunk) => {
-        stderr += chunk;
+        if (stdout.length > 4 * 1024 * 1024) child.kill();
+        else stdout += chunk;
       });
       child.on('error', reject);
       child.on('close', (code) => {
@@ -72,11 +72,7 @@ export class HighlightChaptersService {
           return;
         }
 
-        reject(
-          new Error(
-            `TwitchDownloader info exited with code ${code}: ${stderr.trim()}`,
-          ),
-        );
+        reject(new Error(`TwitchDownloader info exited with code ${code}`));
       });
     });
   }
@@ -110,7 +106,7 @@ export function parseTwitchDownloaderChapters(
       const node = isRecord(edge) ? edge.node : undefined;
 
       if (isRecord(node)) {
-        rawNodes.push(node as RawChapterNode);
+        rawNodes.push(node);
       }
     }
   }
@@ -195,19 +191,25 @@ function createChapterDraft(node: RawChapterNode): ChapterDraft | null {
 
   return {
     startSeconds,
-    durationSeconds: millisecondsToSeconds(node.durationMilliseconds) ?? undefined,
+    durationSeconds:
+      millisecondsToSeconds(node.durationMilliseconds) ?? undefined,
     categoryName,
     ...(gameName ? { gameName } : {}),
     ...(getString(game?.id) ? { gameId: getString(game?.id) } : {}),
     ...(getString(node.type) ? { type: getString(node.type) } : {}),
     ...(description ? { title: description } : {}),
     ...(getString(game?.boxArtURL) || getString(node.thumbnailURL)
-      ? { thumbnailUrl: getString(game?.boxArtURL) ?? getString(node.thumbnailURL) }
+      ? {
+          thumbnailUrl:
+            getString(game?.boxArtURL) ?? getString(node.thumbnailURL),
+        }
       : {}),
   };
 }
 
-function mergeAdjacentChapters(chapters: HighlightChapter[]): HighlightChapter[] {
+function mergeAdjacentChapters(
+  chapters: HighlightChapter[],
+): HighlightChapter[] {
   const merged: HighlightChapter[] = [];
 
   for (const chapter of chapters) {
@@ -274,7 +276,10 @@ function parseDurationSeconds(value: number | undefined): number | undefined {
   return roundSeconds(value);
 }
 
-function clampSeconds(value: number, durationSeconds: number | undefined): number {
+function clampSeconds(
+  value: number,
+  durationSeconds: number | undefined,
+): number {
   const nonNegative = Math.max(0, value);
 
   if (durationSeconds === undefined) {

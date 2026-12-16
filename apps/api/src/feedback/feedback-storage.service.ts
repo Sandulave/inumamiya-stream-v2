@@ -8,7 +8,14 @@ import {
 import { Injectable, InternalServerErrorException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Dirent } from 'fs';
-import { mkdir, readFile, readdir, rename, unlink, writeFile } from 'fs/promises';
+import {
+  mkdir,
+  readFile,
+  readdir,
+  rename,
+  unlink,
+  writeFile,
+} from 'fs/promises';
 import { dirname, join, resolve } from 'path';
 import { FeedbackPost } from './feedback.types';
 
@@ -144,7 +151,10 @@ export class FeedbackStorageService {
       for (const object of response.Contents ?? []) {
         const key = object.Key;
 
-        if (typeof key === 'string' && /^feedback\/posts\/.+\.json$/.test(key)) {
+        if (
+          typeof key === 'string' &&
+          /^feedback\/posts\/.+\.json$/.test(key)
+        ) {
           keys.push(key);
         }
       }
@@ -183,9 +193,12 @@ export class FeedbackStorageService {
         return null;
       }
 
-      throw new InternalServerErrorException(`R2 feedback read failed: ${key}`, {
-        cause: error,
-      });
+      throw new InternalServerErrorException(
+        `R2 feedback read failed: ${key}`,
+        {
+          cause: error,
+        },
+      );
     }
   }
 
