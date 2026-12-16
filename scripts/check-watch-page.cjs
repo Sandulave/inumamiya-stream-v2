@@ -12,7 +12,7 @@ const { chromium, webkit } = require('playwright');
 
 const host = '127.0.0.1';
 const sizes = [
-  [414, 896], [896, 414], [667, 375], [844, 390], [808, 320], [768, 1024],
+  [414, 896], [896, 414], [667, 375], [640, 360], [620, 580], [844, 390], [808, 320], [768, 1024],
   [430, 932], [400, 700], [393, 852], [390, 844], [375, 667], [360, 800],
   [1366, 768], [1920, 1080],
 ];
@@ -99,7 +99,8 @@ async function check(engine, origin) {
       await page.locator(width < 400 ? '.rotatePrompt' : '#watch-player iframe').waitFor();
       const player = width < 400 ? null : await video.boundingBox();
       const panel = await chat.boundingBox();
-      assert.ok(panel && panel.width >= 250 && panel.height >= 200, `chat at ${width}×${height}: ${JSON.stringify(panel)}`);
+      const requiredChatWidth = width === 640 ? width - 400 : 250;
+      assert.ok(panel && panel.width >= requiredChatWidth && panel.height >= 200, `chat at ${width}×${height}: ${JSON.stringify(panel)}`);
       if (width < 1080) {
         assert.ok(panel.y + panel.height <= height + 1);
         assert.ok(panel.x + panel.width <= width + 1);
@@ -109,6 +110,13 @@ async function check(engine, origin) {
       } else {
         assert.ok(player && player.width >= 400 && player.height >= 300);
         assert.ok(player.x + player.width <= panel.x + 1 || player.y + player.height <= panel.y + 1);
+      }
+      if (width === 640 || width === 620) {
+        await menu.click();
+        await page.locator('#watch-menu').waitFor();
+        assert.equal(await page.locator('.feedbackField textarea').inputValue(), '下書き');
+        await showChat.click();
+        await chat.waitFor();
       }
       if (width === 896) {
         await page.locator('.expandPlayer').click();
@@ -120,6 +128,15 @@ async function check(engine, origin) {
       }
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     }
+    // Shorter than the player + controls + chat. Switch panes without
+    // leaving controls under the iframe or the chosen pane below the fold.
+    await page.setViewportSize({ width: 568, height: 320 });
+    await page.waitForFunction(() => document.querySelector('.watchPage').clientHeight === 320);
+    await menu.click();
+    await page.waitForFunction(() => document.querySelector('#watch-menu').getBoundingClientRect().bottom <= 321);
+    await showChat.click();
+    await chat.waitFor();
+    assert.equal(await draft.inputValue(), '変換中');
     assert.equal(loads.filter(url => url.hostname === 'player.twitch.tv').length, 2);
     assert.equal(loads.filter(url => url.hostname === 'www.twitch.tv').length, 1);
     assert.ok(loads.every(url => url.searchParams.get('parent') === host));
@@ -206,13 +223,16 @@ async function main() {
     api.listen(0, host);
     await once(api, 'listening');
     process.env.NEXT_PUBLIC_API_URL = `http://${host}:${api.address().port}`;
+    process.env.ARCHIVE_API_URL = process.env.NEXT_PUBLIC_API_URL;
+    process.env.ARCHIVE_LOCAL_PREVIEW='1';
+    process.env.ANALYTICS_API_URL = process.env.NEXT_PUBLIC_API_URL;
     process.env.NEXT_TELEMETRY_DISABLED = '1';
     process.chdir(path.resolve(__dirname, '../apps/web'));
     web.listen(0, host);
     await once(web, 'listening');
     const port = web.address().port;
     const next = require('../apps/web/node_modules/next');
-    app = next({ dev: true, hostname: host, port, httpServer: web });
+    app = next({ dev: !process.argv.includes('--production'), hostname: host, port, httpServer: web });
     await app.prepare();
     web.on('request', app.getRequestHandler());
     for (const engine of [chromium, webkit]) {
