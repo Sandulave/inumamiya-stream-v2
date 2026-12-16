@@ -1,0 +1,40 @@
+[Unit]
+Description=Inumamiya archive analysis
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/streamer-portal/highlight.env
+
+[Service]
+Type=oneshot
+User=streamer-portal
+Group=streamer-portal
+WorkingDirectory=/opt/streamer-portal/apps/api
+EnvironmentFile=/etc/streamer-portal/highlight.env
+Environment=HOME=/var/lib/streamer-highlights
+Environment=PYTHONDONTWRITEBYTECODE=1
+StateDirectory=streamer-highlights
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/usr/bin/node dist/highlight-worker.js --mode=server --scheduled
+TimeoutStartSec=135min
+TimeoutStopSec=30s
+KillMode=control-group
+Nice=15
+CPUQuota=50%
+CPUWeight=10
+MemoryHigh=384M
+MemoryMax=512M
+MemorySwapMax=0
+IOWeight=10
+TasksMax=128
+OOMPolicy=kill
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectHome=true
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LockPersonality=true

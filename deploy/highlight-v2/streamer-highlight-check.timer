@@ -1,0 +1,11 @@
+[Unit]
+Description=Inspect archive processing, retention and backup freshness
+
+[Timer]
+OnCalendar=*-*-* *:03/10:00 UTC
+Persistent=true
+AccuracySec=10s
+Unit=streamer-highlight-check.service
+
+[Install]
+WantedBy=timers.target

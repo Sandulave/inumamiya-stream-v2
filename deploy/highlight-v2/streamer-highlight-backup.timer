@@ -1,0 +1,11 @@
+[Unit]
+Description=Make verified private database copies
+
+[Timer]
+OnCalendar=*-*-* 18:22:00 UTC
+Persistent=true
+AccuracySec=10s
+Unit=streamer-highlight-backup.service
+
+[Install]
+WantedBy=timers.target

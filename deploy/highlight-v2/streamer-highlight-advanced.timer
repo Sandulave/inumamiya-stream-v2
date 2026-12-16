@@ -1,0 +1,11 @@
+[Unit]
+Description=Process a pending local transcript when the basic queue is idle
+
+[Timer]
+OnCalendar=*-*-* *:05/30:00 UTC
+Persistent=true
+AccuracySec=10s
+Unit=streamer-highlight-advanced.service
+
+[Install]
+WantedBy=timers.target

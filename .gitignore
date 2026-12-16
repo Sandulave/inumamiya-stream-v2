@@ -10,6 +10,10 @@ tools/highlight-analyzer/output/*
 !tools/highlight-analyzer/output/.gitkeep
 tools/highlight-analyzer/config.json
 tools/TwitchDownloader/
+deploy/highlight-v2/__pycache__/
+deploy/highlight-v2/*.env
+deploy/highlight-v2/**/*.sqlite*
+scripts/bk_*.ps1
 
 .env
 .env.*
