@@ -51,7 +51,9 @@ export function useStreamStatus(initial: StreamStatus | null) {
         setStatus((previous) =>
           previous?.isLive === next.isLive &&
           previous.title === next.title &&
-          previous.game === next.game
+          previous.game === next.game &&
+          previous.poster === next.poster &&
+          previous.startedAt === next.startedAt
             ? previous
             : next,
         );

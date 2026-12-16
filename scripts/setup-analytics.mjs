@@ -21,10 +21,12 @@ if (api.values.ANALYTICS_API_TOKEN && web.values.ANALYTICS_API_TOKEN &&
 const token = api.values.ANALYTICS_API_TOKEN || web.values.ANALYTICS_API_TOKEN || randomBytes(32).toString('hex');
 const values = [
   {
+    ANALYTICS_COLLECTION: 'false',
     ANALYTICS_API_TOKEN: token,
     ANALYTICS_ADMIN_PASSWORD: api.values.ANALYTICS_ADMIN_PASSWORD || randomBytes(18).toString('base64url'),
   },
   {
+    ANALYTICS_COLLECTION: 'false',
     ANALYTICS_API_TOKEN: token,
     ANALYTICS_SESSION_SECRET: web.values.ANALYTICS_SESSION_SECRET || randomBytes(32).toString('hex'),
   },
@@ -43,3 +45,4 @@ for (const [index, file] of files.entries()) {
 console.log('Analytics local configuration is ready. Existing values were preserved.');
 console.log(`Admin password: ANALYTICS_ADMIN_PASSWORD in ${fileURLToPath(api.url)}`);
 console.log('Private dashboard: http://localhost:3000/admin/analytics');
+console.log('New installations keep collection off. See scripts/analytics-setup.md for an isolated preview.');

@@ -1,6 +1,7 @@
 'use client';
 
 import Image from 'next/image';
+import { feature, recordEvent } from '@/lib/audience';
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 'react';
 import {
   ChevronDown, ExternalLink, ListVideo, Maximize2, MessageCircle,
@@ -45,7 +46,7 @@ export default function ViewerExperience({
   const [selection, setSelection] = useState<Selection>(() => {
     const latest = videos?.[0];
     return initialStream?.isLive === false && latest
-      ? { type: 'vod', id: latest.id, title: latest.title }
+      ? { type: 'vod', id: latest.id, title: latest.title, poster: latest.thumbnail_url }
       : { type: 'live', id: channel, autoplay: false };
   });
 
@@ -71,24 +72,45 @@ export default function ViewerExperience({
     if (window.matchMedia(desktopQuery).matches) {
       const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       window.scrollTo({ top: 0, behavior: reduced ? 'instant' : 'smooth' });
+    } else if (viewport.current?.scrollTop) {
+      viewport.current.scrollTo({ top: 0, behavior: 'instant' });
     }
   }
 
   function selectLive() {
-    if (!watchingChannel) setSelection({ type: 'live', id: channel, autoplay: true });
+    feature('live');
+    if (!watchingChannel) {
+      recordEvent({ kind: 'select', media: 'live' });
+      setSelection({ type: 'live', id: channel, autoplay: true });
+    }
     showPlayer();
   }
 
-  function selectMedia(type: 'vod' | 'clip', id: string, title: string) {
-    setSelection(prev => prev.type === type && prev.id === id
-      ? prev
-      : { type, id, title, autoplay: true });
+  function selectMedia(type: 'vod' | 'clip', id: string, title: string, poster?: string) {
+    // The latest VOD may already be mounted when the channel is offline.
+    // Returning to it only changes the visible panel, without issuing play.
+    if (selection.type !== type || selection.id !== id) {
+      if (type === 'clip') feature('clip');
+      else if (/^[1-9]\d{0,19}$/.test(id)) recordEvent({ kind: 'select', media: id });
+      setSelection({ type, id, title, poster, autoplay: true });
+    }
     showPlayer();
   }
 
   function changePane(next: Pane) {
+    if (next === 'chat') feature('chat');
+    if (next === 'menu') feature('library');
     setExpanded(false);
     setPane(next);
+    // On short, narrow windows the player and the active panel cannot both
+    // fit. Reveal the chosen panel without scrolling the panel itself.
+    requestAnimationFrame(() => {
+      const root = viewport.current;
+      if (!root || root.dataset.pane !== next || root.hasAttribute('data-keyboard')) return;
+      if (root.scrollHeight > root.clientHeight && !window.matchMedia(desktopQuery).matches) {
+        root.scrollTo({ top: root.scrollHeight - root.clientHeight, behavior: 'instant' });
+      }
+    });
   }
 
   const actions = (
@@ -114,6 +136,7 @@ export default function ViewerExperience({
     <main
       ref={viewport}
       className="page watchPage"
+      data-broadcast={stale || offline || isLive == null ? 'unknown' : isLive ? 'on' : 'off'}
       data-theater={pc.theater}
       data-side={pc.panel ?? (pc.chat ? 'chat' : 'none')}
       style={{ '--chat-width': pc.width + 'px' } as CSSProperties}
@@ -121,8 +144,10 @@ export default function ViewerExperience({
       data-expanded={expanded}
       lang="ja"
     >
+      <h1 className="watchTitle">いぬまみや専用視聴ページ</h1>
       <header className="station">
         <button type="button" className="profileToggle" aria-expanded={pc.panel === 'profile'}
+          title="プロフィールとプライバシー設定"
           aria-controls="channel-info" onClick={() => pc.togglePanel('profile')}>
           <Image src="/icon.png" width={55} height={55} unoptimized alt="" />
           <strong>いぬまみや</strong>
@@ -135,7 +160,7 @@ export default function ViewerExperience({
         <div className="neighborhood" aria-hidden="true" />
         <nav aria-label="視聴レイアウト">
           <button type="button" aria-pressed={pc.panel === 'library'} aria-controls="watch-menu"
-            onClick={() => pc.togglePanel('library')}><ListVideo />一覧を横に</button>
+            data-usage="library" onClick={() => pc.togglePanel('library')}><ListVideo />一覧を横に</button>
           <button type="button" aria-pressed={chatVisible} aria-controls="channel-chat"
             aria-keyshortcuts="c" onClick={pc.toggleChat}><MessageCircle />チャット<kbd>C</kbd></button>
           <button type="button" aria-pressed={pc.theater} aria-keyshortcuts="t"
@@ -162,21 +187,25 @@ export default function ViewerExperience({
             <p>{subtitle}</p>
             <h2>{title}</h2>
             <div className="channelActions">{actions}</div>
-            <a href={twitchUrl(selection)} target="_blank" rel="noopener noreferrer">
+            <a data-usage="external" href={twitchUrl(selection)} target="_blank" rel="noopener noreferrer">
               Twitchで見る <ExternalLink size={17} aria-hidden="true" />
             </a>
             <a href={`https://www.twitch.tv/popout/${channel}/chat`} target="_blank" rel="noopener noreferrer">
               Twitchでチャットを開く <ExternalLink size={17} aria-hidden="true" />
             </a>
             <p>チャットはチャンネル共通です。ログインや投稿ができない場合はTwitchで開いてください。</p>
-            <button type="button" onClick={() => { setRevision(n => n + 1); showPlayer(); }}>
+            <button data-usage="resetPlayer" type="button" onClick={() => { setRevision(n => n + 1); showPlayer(); }}>
               <RefreshCw size={17} aria-hidden="true" /> 映像を再読み込み
             </button>
           </div>
         </section>
 
         <section className="twitch-viewer-layout" aria-label="視聴エリア">
-          <WatchPlayer selection={selection} title={title} parentHost={parentHost} revision={revision} />
+          <WatchPlayer
+            startedAt={!stale && !offline && isLive ? status?.startedAt : undefined}
+            onAir={!stale && !offline && !!isLive}
+            selection={selection} title={title} parentHost={parentHost} revision={revision}
+            poster={selection.type === 'live' ? status?.poster : selection.poster} />
 
           <nav className="watchBar" aria-label="視聴画面の切り替え">
             <button
@@ -185,6 +214,7 @@ export default function ViewerExperience({
               aria-controls="channel-info"
               aria-expanded={pane === 'info'}
               aria-label={`いぬまみやの配信情報とプロフィール　${statusText}`}
+              title="配信情報・プロフィール・プライバシー設定"
               onClick={() => changePane(pane === 'info' ? 'chat' : 'info')}
             >
               <Image src="/icon.png" width={40} height={40} alt="" unoptimized loading="eager" />
@@ -223,7 +253,7 @@ export default function ViewerExperience({
               className="expandPlayer"
               aria-label={expanded ? '映像とパネルを並べる' : '映像を広げる'}
               aria-pressed={expanded}
-              onClick={() => setExpanded(!expanded)}
+              data-usage="expand" onClick={() => setExpanded(!expanded)}
             >
               {expanded ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}
             </button>
@@ -234,7 +264,7 @@ export default function ViewerExperience({
             <strong title={title}>{title}</strong>
             {selection.type === 'vod' && (
               <a href={`/archives/${encodeURIComponent(selection.id)}?view=highlights`} className="exploreNow">
-                見どころ探索
+                見どころを見る
               </a>
             )}
             {actions}
@@ -268,7 +298,7 @@ export default function ViewerExperience({
               initialVideoCursor={initialVideoCursor}
               selectedVideoId={selection.type === 'vod' ? selection.id : undefined}
               selectedClipId={selection.type === 'clip' ? selection.id : undefined}
-              onSelectArchive={(id, title) => selectMedia('vod', id, title)}
+              onSelectArchive={(id, title, poster) => selectMedia('vod', id, title, poster)}
               onSelectClip={(id, title) => selectMedia('clip', id, title)}
             />
           </div>

@@ -1,7 +1,9 @@
 import type { Viewport } from 'next';
 import { headers } from 'next/headers';
+import { API_BASE_URL } from '@/lib/viewer-api';
 import { getStreamStatus } from '@/lib/stream-status';
 import ProfileSlider from './components/ProfileSlider';
+import UsageSettings from './components/UsageSettings';
 import type { TwitchVideo } from './components/TabPanel';
 import ViewerExperience from './components/ViewerExperience';
 
@@ -18,7 +20,6 @@ type VideoList = {
   pagination?: { cursor?: string };
 };
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 const TWITCH_CHANNEL = 'inumamiya';
 
 function normalizeHostname(host: string | null) {
@@ -69,18 +70,19 @@ export default async function Home() {
         <div className="heroLeft">
           <header className="pageHeader">
             <div>
-              <p className="pageLabel">Twitch fan viewing portal</p>
-              <h1>いぬまみや<span className="siteTitleSuffix">専用視聴ページ</span></h1>
+              <p className="pageLabel">Twitch チャンネル</p>
+              <h2 className="profileHeading">いぬまみや<span className="siteTitleSuffix">のプロフィール</span></h2>
             </div>
           </header>
           <div className="viewerHeader">
-            {user ? (
-              <div className="profileSummary heroProfileSummary">
+            <div className="profileSummary heroProfileSummary">
+              {user ? (
                 <p className="loginName heroLoginName">@{user.login}</p>
-              </div>
-            ) : (
-              <p className="profileSummary">プロフィール情報を読み込めませんでした。</p>
-            )}
+              ) : (
+                <p>プロフィール情報を読み込めませんでした。</p>
+              )}
+              <UsageSettings label="プライバシー" />
+            </div>
             <section className="gallerySection heroProfileSection">
               <ProfileSlider initialImage={user?.profile_image_url || '/icon.png'} />
             </section>

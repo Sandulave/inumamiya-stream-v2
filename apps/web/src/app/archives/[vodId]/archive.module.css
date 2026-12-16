@@ -1,0 +1,3209 @@
+/* One continuous viewing surface. The same player stays mounted across modes. */
+.watch:global(.page) {
+  --ink: #182e2b;
+  --quiet: #50665e;
+  --fern: #095f50;
+  --line: #dce3dc;
+  --paper: #fff;
+  --tint: #e9f4ee;
+  --warm: #fff6ce;
+  --rail: clamp(414px, 35.8vw, 548px);
+  --gut: clamp(14px, 1.55vw, 26px);
+  --top: env(safe-area-inset-top, 0px);
+  display: grid;
+  align-content: start;
+  color: var(--ink);
+  font-family: 'Hiragino Kaku Gothic ProN', 'Yu Gothic', Meiryo, sans-serif;
+  max-width: 1664px;
+  width: 100%;
+  margin: 0 auto;
+  grid-template-columns: minmax(0, 1fr) var(--rail);
+  padding: 0 var(--gut) max(22px, env(safe-area-inset-bottom));
+  gap: 12px var(--gut);
+  position: relative;
+  background: var(--paper);
+}
+:global(html):has(.watch),
+:global(body):has(.watch) {
+  background: white;
+  overflow-x: clip;
+}
+.watch :is(button, select, summary, a, input) {
+  touch-action: manipulation;
+}
+.watch :is(button, select, summary, a) {
+  cursor: pointer;
+}
+.watch :is(button, select, summary, a, input, [role='slider']):focus-visible {
+  outline: 3px solid #117b72;
+  outline-offset: 2px;
+}
+.watch button:disabled {
+  cursor: default;
+}
+.watch svg {
+  flex: none;
+}
+.detail,
+.explorer:global(.highlightExplorerLayout) {
+  display: contents;
+}
+.watch :global(.archiveDetailContent) {
+  grid-column: 1/-1;
+  display: grid;
+  position: relative;
+  min-width: 0;
+  padding: 0;
+  gap: 0 var(--gut);
+  grid-template-columns: minmax(0, 1fr) var(--rail);
+  grid-template-rows: auto auto 1fr;
+  align-items: start;
+}
+.watch :global(.archiveDetailPlayerColumn) {
+  position: static;
+  grid-area: 1/1;
+  min-width: 0;
+  width: 100%;
+  gap: 0;
+  background: #101615;
+}
+.watch :global(.archiveDetailPlayer) {
+  box-shadow: none;
+  border-radius: 0;
+  border: 0;
+  min-height: 300px;
+  max-height: max(300px, calc(100dvh - 172px));
+}
+.watch :global(.archiveDetailPlayer):fullscreen {
+  max-height: none;
+}
+.detail .notice:global(.twitchPlaybackNotice) {
+  position: static;
+  z-index: auto;
+  background: var(--warm);
+  color: var(--ink);
+  border: 0;
+  border-radius: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 6px;
+  pointer-events: auto;
+  padding: 4px 10px;
+  font-size: 0.86rem;
+}
+.notice a {
+  color: var(--fern);
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  padding: 6px 0;
+}
+.utilities {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.watch .header:global(.highlightHeader) {
+  container: archiveHeader / inline-size;
+  grid-column: 1;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 16px;
+  padding: 6px 0;
+  min-height: 68px;
+  align-items: center;
+  background: none;
+  border: 0;
+  box-shadow: none;
+  border-radius: 0;
+}
+.home,
+.searchLink,
+.external,
+.step,
+.toolbar,
+.watch .toolbar :global(.archiveModeButton),
+.find,
+.jump,
+.smallButton,
+.toggles > button,
+.more summary,
+.bookmark,
+.seen,
+.clip,
+.chapterRow,
+.heading h2,
+.timelineTitle h2,
+.graph h3,
+.quickFind,
+.first,
+.deckLabel,
+.stamps button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 42px;
+  min-width: 0;
+  color: var(--fern);
+  font-weight: 700;
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+.home {
+  font-size: 1.05rem;
+  letter-spacing: 0.035em;
+  color: var(--ink);
+  gap: 6px;
+  white-space: nowrap;
+}
+.home img {
+  height: 46px;
+  width: 46px;
+  transition: transform 0.16s ease-out;
+}
+.home:hover img {
+  transform: translateY(-2px) rotate(-4deg);
+}
+.home svg {
+  color: var(--quiet);
+}
+.showTitle {
+  min-width: 0;
+  border-left: 1px solid var(--line);
+  padding-left: 16px;
+}
+.watch .header h1 {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: clamp(1rem, 1.34vw, 1.25rem);
+  letter-spacing: 0.01em;
+  font-weight: 800;
+  line-height: 1.45;
+  color: var(--ink);
+  text-shadow: none;
+}
+.dateLine {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px 12px;
+  color: var(--quiet);
+  font-size: 0.77rem;
+  line-height: 1.55;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.dateLine .id {
+  font-size: 0.73rem;
+  font-weight: 500;
+}
+.searchLink,
+.external,
+.find,
+.jump,
+.smallButton {
+  padding: 0 8px;
+}
+.searchLink:hover,
+.external:hover,
+.find:hover,
+.smallButton:hover,
+.jump:hover,
+.home:focus-visible,
+.reset:hover,
+.clip:hover {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.toolbar {
+  container: archiveModes / inline-size;
+  grid-column: 2;
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  gap: 0 6px;
+  font-size: 0.9rem;
+}
+.toolbar :global(.archiveModeSwitch) {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 12px;
+  padding: 0;
+  background: none;
+  border: 0;
+  box-shadow: none;
+  border-radius: 0;
+}
+.watch .toolbar :global(.archiveModeButton) {
+  padding: 0 7px;
+  border: 0;
+  min-height: 48px;
+  box-shadow: none;
+  border-radius: 0;
+  background: none;
+  color: #354942;
+  font-size: 0.98rem;
+  position: relative;
+  transform: none;
+  scroll-margin-top: var(--top);
+  white-space: nowrap;
+}
+.toolbar :global(.archiveModeButton)::after {
+  content: '';
+  position: absolute;
+  inset: auto 6px 0;
+  height: 4px;
+  background: transparent;
+}
+.watch .toolbar :global(.archiveModeButton):hover,
+.watch .toolbar :global(.archiveModeButton.active) {
+  color: var(--ink);
+}
+.toolbar :global(.archiveModeButton.active)::after {
+  background: var(--sun);
+}
+.toolbar :global(.archiveModeButton.active) svg {
+  color: var(--fern);
+}
+.total {
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+  font-size: 0.85rem;
+}
+.total:empty {
+  display: none;
+}
+.external {
+  font-size: 0.8rem;
+  min-width: 44px;
+  min-height: 44px;
+}
+@media (min-width: 1080px) and (max-width: 1329px) {
+  .toolbar .external span {
+    display: none;
+  }
+  .toolbar :global(.archiveModeSwitch) {
+    gap: 6px;
+  }
+}
+.channel {
+  grid-area: 1/2/4;
+  align-self: start;
+  display: grid;
+  grid-template-rows: auto 1fr;
+  position: sticky;
+  top: 8px;
+  min-width: 0;
+  width: 100%;
+  min-height: 290px;
+  height: calc(100dvh - 92px);
+  background: #fff;
+}
+.channel[hidden],
+.detail[data-mode='archive'] .explorer:global(.highlightExplorerLayout),
+.detail[data-mode='chat'] .panel:global(.highlightListPanel) {
+  display: none;
+}
+.channel p {
+  font-size: 0.81rem;
+  line-height: 1.65;
+  padding: 5px 8px 10px;
+  color: var(--quiet);
+}
+.channel iframe {
+  display: block;
+  min-width: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 200px;
+  border: 1px solid var(--line);
+}
+.status,
+.missing,
+.localNote,
+.about p,
+.community p,
+.facts p {
+  color: var(--quiet);
+  font-size: 0.82rem;
+  line-height: 1.65;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.status {
+  padding: 7px 10px;
+  background: var(--warm);
+}
+.watch :global(.archiveOverviewPanel) {
+  grid-area: 1/2/4;
+  gap: 18px;
+  background: #fffdf5;
+  border: 1px solid var(--line);
+  box-shadow: none;
+  border-radius: 4px;
+  padding: 20px;
+}
+.watch :global(.archiveOverviewPanel) h2 {
+  font-size: 1.4rem;
+  line-height: 1.5;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.overline {
+  font-size: 0.8rem;
+  color: var(--fern);
+  font-weight: 750;
+  margin: 0 0 6px;
+}
+.watch :global(.archiveOverviewMeta) {
+  display: grid;
+  gap: 0;
+  grid-template-columns: 1fr;
+}
+.watch :global(.archiveOverviewMeta) div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 0;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+}
+.watch :global(.archiveOverviewMeta) dt {
+  color: var(--quiet);
+  font-weight: 550;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  flex: none;
+}
+.watch :global(.archiveOverviewMeta) dd {
+  min-width: 0;
+  margin-left: auto;
+  font-size: 0.93rem;
+  color: var(--ink);
+  font-weight: 700;
+  text-align: right;
+}
+.sampler h3 {
+  font-size: 0.96rem;
+  font-weight: 750;
+  margin-bottom: 6px;
+}
+.sampler button {
+  width: 100%;
+  display: grid;
+  align-items: center;
+  gap: 10px;
+  grid-template-columns: auto auto 1fr;
+  color: var(--fern);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.85rem;
+  min-height: 50px;
+  padding-block: 5px;
+}
+.sampler button:hover {
+  background: var(--warm);
+}
+.sampler button strong {
+  font-size: 0.95rem;
+  text-align: left;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.watch :global(.highlightExploreLink) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 46px;
+  color: white;
+  background: var(--fern);
+  box-shadow: none;
+  border: 0;
+  border-radius: 6px;
+}
+.watch :global(.highlightEmptyState) {
+  grid-column: 1/-1;
+  background: var(--background);
+  border-radius: 4px;
+  box-shadow: none;
+  border: 1px solid var(--line);
+}
+.watch :global(.highlightEmptyState) h3 {
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+/* Player controls are separate from the live player. Only a clock tick
+   inside the playing scene moves the progress line. */
+.watch .selected:global(.selectedMomentSummary) {
+  grid-area: 2/1;
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 10px;
+  padding: 4px 12px;
+  min-height: 56px;
+  min-width: 0;
+  position: relative;
+  background: #fff3bf;
+  border-radius: 0;
+  border: 0;
+  box-shadow: none;
+}
+.watch .selected[data-playing='true'] {
+  background: #e5f4ec;
+}
+/* The background spans both columns. A child of the header would count
+   the width of the neighboring controls as overflow in its own column. */
+.watch::before {
+  content: '';
+  position: absolute;
+  z-index: 0;
+  grid-area: 1/1/2/-1;
+  inset: 0 calc(-1 * var(--gut));
+  pointer-events: none;
+  background-color: #fff8d9;
+  border-top: 4px solid var(--sun);
+  border-bottom: 1px solid #eee6be;
+}
+.watch .header,
+.watch .toolbar {
+  isolation: isolate;
+  position: relative;
+  z-index: 1;
+}
+.watch .header .home svg,
+.watch .dateLine {
+  color: #4a5d51;
+}
+.first > svg:first-child {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--ink);
+  color: #fff;
+  padding: 7px;
+}
+.first > svg:last-child {
+  margin-left: auto;
+}
+.first .fromList {
+  font-family: var(--font-geist-sans), sans-serif;
+  letter-spacing: 0.015em;
+  font-size: 0.89rem;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+@media (min-width: 1251px) {
+  .toolbar .external span {
+    display: none;
+  }
+  .toolbar .external svg {
+    width: 18px;
+    height: 18px;
+  }
+  .watch .toolbar::before {
+    content: '';
+    flex: 1 1 0;
+    min-width: 0;
+    max-width: 215px;
+    align-self: stretch;
+    order: 1;
+    background: url('/station.svg') center bottom / contain no-repeat;
+    pointer-events: none;
+  }
+  .watch .toolbar .external {
+    order: 2;
+  }
+}
+.selected > :global(.selectedMomentBadge),
+.selected .fromList {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--fern);
+  font-size: 0.82rem;
+  font-weight: 700;
+  box-shadow: none;
+  border: 0;
+  padding: 0;
+}
+.selected .fromList {
+  color: var(--quiet);
+}
+.deckLabel,
+.first {
+  min-width: 0;
+  flex: 1;
+  justify-content: flex-start;
+  gap: 12px;
+  text-align: left;
+}
+.selected .deckLabel span,
+.selected .first span {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ink);
+  font-size: 1rem;
+  font-weight: 750;
+}
+.first:hover span,
+.deckLabel:not(:disabled):hover span {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.deckLabel small {
+  font-size: 0.8rem;
+  flex: none;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--quiet);
+}
+.step {
+  min-width: 44px;
+  min-height: 44px;
+  background: white;
+  color: var(--fern);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.step:disabled {
+  opacity: 0.4;
+  background: none;
+  border-color: transparent;
+}
+.step:not(:disabled):hover {
+  color: #fff;
+  background: var(--fern);
+}
+.progress {
+  position: absolute;
+  height: 3px;
+  background: var(--fern);
+  bottom: 0;
+  left: 0;
+  pointer-events: none;
+}
+/* Filter and reading rail */
+.watch .panel:global(.highlightListPanel) {
+  grid-area: 1/2/4;
+  position: sticky;
+  top: 8px;
+  right: auto;
+  width: 100%;
+  max-height: calc(100dvh - 90px);
+  display: grid;
+  align-content: start;
+  gap: 7px;
+  padding: 0 12px 16px 2px;
+  color: var(--ink);
+  background: white;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #9eb9ae #f1f4ed;
+  scrollbar-gutter: stable;
+}
+.explorer .panel:focus,
+.playerTools:focus {
+  outline: 0;
+}
+.heading,
+.timelineTitle,
+.toggles,
+.zoomActions,
+.itemMeta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 12px;
+  min-width: 0;
+}
+.heading {
+  container: archiveMenu / inline-size;
+  justify-content: space-between;
+  gap: 2px 7px;
+}
+.panel .heading h2 {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.sort {
+  flex: 1;
+  max-width: 160px;
+  min-width: 108px;
+}
+.sort label > span {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+.sort select {
+  background: #f5f8f4;
+  color: var(--ink);
+  font-size: 0.92rem;
+  font-weight: 650;
+  width: 100%;
+  border: 1px solid #c7d5ca;
+  border-radius: 5px;
+  min-height: 44px;
+  padding: 0 7px;
+}
+.drawer[hidden] {
+  display: none;
+}
+.drawer {
+  padding: 10px;
+  background: #f7f9f5;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  display: grid;
+  gap: 8px;
+}
+.filterTrigger,
+.filters button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 44px;
+  color: var(--fern);
+  font-weight: 700;
+  font-size: 0.84rem;
+  background: none;
+  padding: 0 8px;
+  border-radius: 5px;
+}
+.filterTrigger[aria-expanded='true'],
+.filterTrigger[data-active='true'],
+.filters button[aria-pressed='true'],
+.find[aria-expanded='true'] {
+  background: var(--fern);
+  color: white;
+}
+.filters button {
+  background: white;
+  border: 1px solid var(--line);
+}
+.filters button:disabled {
+  opacity: 0.6;
+}
+.filterTrigger:hover {
+  box-shadow: inset 0 0 0 1px var(--fern);
+}
+
+.heading h2,
+.timelineTitle h2 {
+  justify-content: flex-start;
+  margin: 0;
+  font-weight: 800;
+  color: var(--ink);
+  font-size: 1.13rem;
+  line-height: 1.4;
+  margin-right: auto;
+}
+.heading h2 svg,
+.timelineTitle h2 svg {
+  color: var(--fern);
+}
+.heading h2 span {
+  font-size: 0.8rem;
+  color: var(--quiet);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.find,
+.jump {
+  font-size: 0.84rem;
+  min-width: 44px;
+  min-height: 44px;
+}
+.jump {
+  display: none;
+}
+.quickFind {
+  flex-basis: 100%;
+  border: 1px solid var(--fern);
+  padding: 0 4px 0 10px;
+  border-radius: 5px;
+}
+.quickFind input {
+  min-height: 44px;
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  font-size: 1rem;
+  color: var(--ink);
+  background: none;
+}
+.quickFind button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+}
+.filters,
+.more > div {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.byChapter {
+  grid-column: 1/-1;
+}
+.activeChapter {
+  display: block;
+  color: var(--quiet);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: left;
+  line-height: 1.5;
+}
+.filters label,
+.more label {
+  display: grid;
+  align-items: center;
+  min-width: 0;
+  gap: 3px;
+  color: var(--quiet);
+  font-size: 0.82rem;
+  font-weight: 650;
+}
+.filters label > span {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+.filters select,
+.more select,
+.zoomActions select {
+  color: var(--ink);
+  background: #f6f8f4;
+  border: 1px solid #c7d5ca;
+  border-radius: 5px;
+  padding: 6px 9px;
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  min-height: 41px;
+  min-width: 0;
+  width: 100%;
+}
+.filters select:hover,
+.more select:hover,
+.zoomActions select:hover {
+  border-color: var(--fern);
+}
+.toggles {
+  gap: 2px 7px;
+}
+.toggles > button,
+.more summary,
+.community summary {
+  font-size: 0.81rem;
+  white-space: nowrap;
+  color: var(--fern);
+  font-weight: 650;
+  min-height: 40px;
+  padding: 0 9px;
+  gap: 5px;
+  border-radius: 5px;
+}
+.toggles > button {
+  background: #f3f7f2;
+}
+.toggles > button[aria-pressed='true'] {
+  color: white;
+  background: var(--fern);
+}
+.more summary::-webkit-details-marker,
+.evidence summary::-webkit-details-marker,
+.chapters summary::-webkit-details-marker {
+  display: none;
+}
+.toggles > button:hover,
+.more summary:hover,
+.bookmark:hover,
+.community summary:hover {
+  box-shadow: inset 0 0 0 1px #83a99c;
+}
+.more[open],
+.community[open] {
+  flex-basis: 100%;
+}
+.more[open] summary svg:last-child,
+.evidence[open] summary svg:last-child,
+.chapters[open] summary svg:last-child {
+  transform: rotate(180deg);
+}
+.more label:last-child {
+  grid-column: 1/-1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+}
+.more input {
+  width: 19px;
+  height: 19px;
+  accent-color: var(--fern);
+}
+.community {
+  min-width: 0;
+}
+.community summary {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 44px;
+}
+.community summary::-webkit-details-marker {
+  display: none;
+}
+.community[open] {
+  order: 2;
+}
+.community summary {
+  background: var(--warm);
+  line-height: 40px;
+  color: #534728;
+}
+.community[open] summary {
+  width: 100%;
+  margin-bottom: 6px;
+}
+.community > div {
+  margin-top: 4px;
+  display: grid;
+  border-top: 1px solid var(--line);
+}
+.community a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  min-height: 42px;
+  color: var(--fern);
+  font-weight: 600;
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+.community a:last-child:not(:first-child) {
+  font-size: 0.78rem;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.reset {
+  max-width: 100%;
+  min-width: 0;
+  font-size: 0.84rem;
+  color: var(--fern);
+  justify-self: start;
+  min-height: 38px;
+  line-height: 1.5;
+}
+.shortLabel {
+  display: none;
+}
+.toggles .community .fullLabel {
+  display: none;
+}
+.caution {
+  color: var(--quiet);
+  font-size: 0.76rem;
+  line-height: 1.6;
+  margin: 0 0 4px;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+.panel > .searchLink {
+  justify-self: start;
+  padding: 0;
+}
+.about summary {
+  min-height: 40px;
+  line-height: 40px;
+  font-size: 0.86rem;
+  color: var(--fern);
+  font-weight: 700;
+}
+
+/* One sequence of scenes, separated with rules instead of panels. */
+.explorer :global(.momentList) {
+  gap: 0;
+  min-width: 0;
+  display: grid;
+}
+.watch .panel .card:global(.momentCard),
+.watch .panel .card:global(.hasThumbnail) {
+  container: archiveCard / inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 10px;
+  padding: 17px 4px 15px;
+  background: white;
+  border-radius: 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  box-shadow: none;
+  scroll-margin-block: 8px;
+  position: relative;
+}
+.watch .panel .card:global(.isSelected) {
+  background: #fffbeb;
+  box-shadow: inset 3px 0 var(--sun);
+}
+.watch .panel .card[data-playing='true'] {
+  background: #eef8f0;
+  box-shadow: inset 3px 0 var(--fern);
+}
+.watch .panel .card:is(:global(.isSelected), [data-playing='true']) {
+  padding-inline: 11px;
+}
+.itemHeader {
+  display: flex;
+  align-items: flex-start;
+  gap: 13px;
+  min-width: 0;
+}
+.watch .card .thumb {
+  position: relative;
+  overflow: hidden;
+  flex: none;
+  aspect-ratio: 16/9;
+  width: clamp(116px, 34%, 179px);
+  padding: 0;
+  background: #ebf1eb;
+  border-radius: 5px;
+  box-shadow: none;
+  border: 0;
+  transform: none;
+}
+.thumb[hidden] {
+  display: none;
+}
+.thumb img {
+  transition: transform 0.22s ease-out;
+  object-position: center;
+}
+.thumb .length {
+  position: absolute;
+  bottom: 4px;
+  right: 4px;
+  line-height: 1.35;
+  background: #0b1617df;
+  color: white;
+  font-size: 0.73rem;
+  font-weight: 650;
+  padding: 2px 5px;
+  border-radius: 3px;
+}
+.thumbPlay {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  translate: -50% -50%;
+  display: grid;
+  place-items: center;
+  width: 37px;
+  height: 37px;
+  border-radius: 50%;
+  color: var(--ink);
+  background: #ffdc4c;
+  opacity: 0;
+  transition: opacity 0.14s ease-out;
+  pointer-events: none;
+}
+.thumb:hover img,
+.thumb:focus-visible img {
+  transform: scale(1.055);
+}
+.thumb:hover .thumbPlay,
+.thumb:focus-visible .thumbPlay {
+  opacity: 1;
+}
+.itemHeader:has(.thumb:not([hidden])) .whenMissing {
+  display: none;
+}
+.words {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.itemMeta {
+  gap: 0 9px;
+  color: var(--quiet);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+.itemMeta :global(.momentTimestampButton) {
+  font-size: 0.96rem;
+  font-family: var(--font-geist-sans), sans-serif;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  color: var(--fern);
+  background: none;
+  box-shadow: none;
+  border: 0;
+  padding: 0;
+  min-height: 32px;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  text-decoration-color: #90baab;
+}
+.itemMeta :global(.momentTimestampButton):hover {
+  text-decoration-color: currentColor;
+}
+.origin {
+  font-size: 0.73rem;
+}
+.words h3,
+.wideTitle {
+  font-weight: 800;
+  font-size: 1.08rem;
+  letter-spacing: 0.012em;
+  line-height: 1.52;
+  color: var(--ink);
+  text-wrap: balance;
+  line-break: strict;
+  margin: 1px 0;
+  overflow-wrap: anywhere;
+}
+.words h3 .phrase {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: top;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+.words :global(.momentSelectedText),
+.seen,
+.sourceNote {
+  display: inline-flex;
+  align-items: center;
+  color: var(--fern);
+  font-size: 0.76rem;
+  gap: 4px;
+  min-height: 21px;
+  padding: 0;
+  background: none;
+  border: 0;
+  box-shadow: none;
+  font-weight: 700;
+}
+.seen {
+  color: var(--quiet);
+}
+.words :global(.momentSelectedText) + .seen {
+  margin-left: 8px;
+}
+.bookmark {
+  min-width: 42px;
+  min-height: 44px;
+  flex: none;
+  margin-right: 0;
+  background: transparent;
+  border: 0;
+  color: var(--quiet);
+  border-radius: 6px;
+}
+.bookmark[aria-pressed='true'] {
+  color: #254b3e;
+  background: #ffe685;
+}
+.description,
+.limited {
+  font-size: 0.92rem;
+  font-weight: 500;
+  line-height: 1.72;
+  letter-spacing: 0.008em;
+  color: #30463f;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+  line-break: strict;
+  margin: 0;
+}
+.limited {
+  color: var(--quiet);
+  font-size: 0.86rem;
+}
+.watch .card .actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 0 10px;
+  min-width: 0;
+}
+.watch .card .actions > button,
+.evidence summary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 14px;
+  font-weight: 750;
+  letter-spacing: 0.01em;
+  min-height: 44px;
+  min-width: 0;
+  font-size: 0.9rem;
+  white-space: nowrap;
+  line-height: 1.4;
+  box-shadow: none;
+  border: none;
+  border-radius: 6px;
+  transform: none;
+}
+.watch .card .actions > :global(.watchMomentButton) {
+  color: white;
+  background: var(--fern);
+}
+.watch .card .actions > :global(.watchMomentButton):hover {
+  background: #063f37;
+}
+.watch .card .actions > :global(.shareMomentButton) {
+  background: var(--tint);
+  color: var(--fern);
+}
+.watch .card .actions > :global(.shareMomentButton):hover {
+  background: #cbe9de;
+}
+.watch .card :global(.shareMomentFeedback) {
+  color: var(--fern);
+  font-size: 0.83rem;
+  line-height: 1.55;
+  font-weight: 650;
+  margin: 0;
+}
+.evidence {
+  display: contents;
+}
+.evidence::details-content {
+  display: contents;
+}
+.evidence summary {
+  font-size: 0.8rem;
+  color: var(--quiet);
+  padding: 0 4px;
+  gap: 4px;
+}
+.evidence summary:hover,
+.evidence[open] summary {
+  color: var(--fern);
+  background: #f4f7f2;
+}
+.evidence:not([open]) .facts {
+  display: none;
+}
+.facts {
+  grid-column: 1/-1;
+  min-width: 0;
+  display: grid;
+  gap: 9px;
+  color: var(--quiet);
+  background: #f6f8f4;
+  padding: 12px;
+  margin-top: 8px;
+  border-radius: 4px;
+}
+.facts strong {
+  color: var(--ink);
+  font-weight: 750;
+}
+.facts .signals {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+}
+.signals :global(.momentSignal) {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--quiet);
+  font-size: 0.78rem;
+  font-weight: 650;
+}
+.signals :global(.starRating) {
+  font-size: 0.95rem;
+  letter-spacing: 0;
+  line-height: 1.3;
+  color: #985b00;
+}
+.signals :global(.starRating.isQuiet) {
+  color: #5b7065;
+}
+.stamps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 15px;
+}
+.stamps button {
+  min-height: 38px;
+  font-size: 0.82rem;
+  font-weight: 650;
+  gap: 4px;
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+  text-decoration-color: #90baab;
+  text-underline-offset: 4px;
+}
+.clip {
+  font-size: 0.84rem;
+  justify-content: flex-start;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+/* Time ruler, chapter index and separate audio/chat scales */
+.watch .playerTools:global(.highlightPlayerColumn) {
+  position: static;
+  grid-area: 3/1;
+  min-width: 0;
+  padding: 0;
+  margin-top: 10px;
+}
+.watch .playerTools :global(.timelinePanel) {
+  container: archiveTimeline / inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+}
+.timelineTitle {
+  justify-content: space-between;
+  gap: 8px;
+  grid-row: 1;
+}
+.timelineTitle h2 {
+  font-size: 1.03rem;
+}
+.now {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.82rem;
+  line-height: 1.6;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--quiet);
+}
+.now::before {
+  content: '';
+  width: 3px;
+  height: 16px;
+  background: #c83d4c;
+}
+.playhead {
+  stroke: #c83d4c;
+  stroke-width: 2.4;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+.band {
+  fill: #e29e00;
+}
+.activeBand {
+  fill: #4a2b83;
+}
+.watch .playerTools :global(.timelineGuide) {
+  order: 2;
+  margin: 8px 0 0;
+  color: var(--quiet);
+  font-weight: 500;
+  font-size: 0.8rem;
+  line-height: 1.6;
+}
+.playerTools :global(.timelineGuide) span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+}
+.playerTools :global(.timelineGuide) span::before {
+  content: '';
+  width: 16px;
+  height: 5px;
+  background: #e29e00;
+}
+.chapters,
+.chapterSolo {
+  order: 3;
+  margin-top: 12px;
+  border-block: 1px solid var(--line);
+}
+.chapters summary,
+.chapterRow {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-height: 46px;
+  font-size: 0.87rem;
+  color: var(--ink);
+  font-weight: 700;
+}
+.chapters summary span {
+  margin-left: auto;
+  font-weight: 550;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 50%;
+}
+.chapters > div {
+  max-height: 260px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.chapterRow {
+  width: 100%;
+  padding: 4px 10px;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  justify-content: flex-start;
+}
+.chapterRow strong {
+  color: var(--ink);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.chapterRow small {
+  margin-left: auto;
+  white-space: nowrap;
+  color: var(--quiet);
+  font-size: 0.8rem;
+}
+.chapterRow span,
+.chapters svg {
+  color: var(--fern);
+}
+.chapterRow[aria-current] {
+  background: var(--warm);
+}
+.chapterRow:hover {
+  background: var(--tint);
+}
+/* Suppress scroll anchoring only during transient pointer readings.
+   Keep it for keyboard focus and the zoom range so a text-size change
+   above the plot does not strand the user in the long list of scenes. */
+:global(html):has(.watch .graph svg[role]:hover, .watch .graph[data-hovering]) {
+  overflow-anchor: none;
+}
+.graph:global(.timelineGraph) {
+  --ruler: max(29px, 1.65rem);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 2px;
+  box-shadow: none;
+  border: 0;
+  border-radius: 0;
+  background: white;
+  padding: 0 0 3px;
+}
+.graph :global(.timelineGraphTop) {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+}
+.graph h3 {
+  font-size: 0.86rem;
+  color: var(--fern);
+  font-weight: 700;
+  min-height: 32px;
+}
+.graph:global(.timelineGraph-chat) h3 {
+  color: #594c96;
+}
+.graph :global(.timelineTooltip) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.graph :global(.timelineTooltip) strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 650;
+}
+.graph button svg,
+.graph h3 svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
+  background: transparent;
+  border-radius: 0;
+}
+.signalPlot {
+  display: grid;
+  grid-template-columns: var(--ruler) minmax(0, 1fr);
+  align-items: stretch;
+}
+.signalScale {
+  position: relative;
+  font-size: 0.72rem;
+  color: var(--quiet);
+  line-height: 1;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+}
+.signalScale span {
+  position: absolute;
+  right: 6px;
+  top: 48%;
+  transform: translateY(-50%);
+}
+.signalScale span:first-child {
+  top: 7%;
+}
+.signalScale span:last-child {
+  top: 89%;
+}
+.signalUnit {
+  color: var(--quiet);
+  font-size: 0.76rem;
+  font-weight: 550;
+}
+.graph svg[role='slider'] {
+  border-radius: 2px;
+  touch-action: pan-y;
+  min-height: max(54px, 3.4rem);
+  height: clamp(56px, 6.8vh, 95px);
+  background: #f6f8f4;
+}
+.graph :global(.timelineArea) {
+  stroke-width: 1.2px;
+}
+.graph:global(.timelineGraph-audio) :global(.timelineArea) {
+  stroke: #15856e;
+  fill: #cbe7dc;
+}
+.graph:global(.timelineGraph-chat) :global(.timelineArea) {
+  stroke: #7663ae;
+  fill: #e2dcf2;
+}
+.graph :global(.timelineGridLine) {
+  stroke: #ccd8d2;
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+  stroke-dasharray: 3 4;
+}
+.graph :global(.timelineAxis) {
+  margin-left: var(--ruler);
+  display: flex;
+  justify-content: space-between;
+  color: var(--quiet);
+  font-size: 0.74rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+/* Pin the three inner labels to 25, 50 and 75% of the plot, regardless
+   of how many digits are in the first and last timecodes. */
+.graph > :global(.timelineAxis) {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  align-items: center;
+}
+.graph > :global(.timelineAxis) > span {
+  grid-row: 1;
+  justify-self: center;
+}
+.graph > :global(.timelineAxis) > span:first-child {
+  grid-column: 1;
+  justify-self: start;
+}
+.graph > :global(.timelineAxis) > span:nth-child(2) {
+  grid-column: 2/4;
+}
+.graph > :global(.timelineAxis) > span:nth-child(3) {
+  grid-column: 4/6;
+}
+.graph > :global(.timelineAxis) > span:nth-child(4) {
+  grid-column: 6/8;
+}
+.graph > :global(.timelineAxis) > span:last-child {
+  grid-column: 8;
+  justify-self: end;
+}
+.graph:global(.timelineGraph-audio):has(+ :global(.timelineGraph-chat)) > :global(.timelineAxis) {
+  display: none;
+}
+@container archiveTimeline (width < 25rem) {
+  .graph > :global(.timelineAxis) > span:nth-child(even) {
+    display: none;
+  }
+}
+@container archiveTimeline (width < 14rem) {
+  .graph > :global(.timelineAxis) > span:nth-child(3) {
+    display: none;
+  }
+}
+/* Narrow rail: put the reading after the plot so it does not push the
+   hovered sample out from under the pointer. Keep the unit visible. */
+@container archiveTimeline (width < 36rem) {
+  .graph:global(.timelineGraph) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 6px;
+  }
+  .graph :global(.timelineGraphTop) {
+    display: contents;
+  }
+  .graph > .signalPlot,
+  .graph > .lens {
+    min-width: 0;
+    flex: 0 0 100%;
+  }
+  .graph > :global(.timelineAxis) {
+    flex: 0 0 calc(100% - var(--ruler));
+  }
+  .graph :global(.timelineTooltip) {
+    order: 1;
+    flex: 0 0 100%;
+    text-align: left;
+    flex-wrap: wrap;
+    row-gap: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .graph :global(.timelineTooltip) strong {
+    white-space: nowrap;
+  }
+  .graph > .lens {
+    order: 2;
+  }
+}
+@container archiveTimeline (width >= 36rem) {
+  .graph :global(.timelineGraphTop):has(:global(.timelineTooltip)) .signalUnit {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+}
+.smallButton {
+  margin-left: auto;
+  padding: 0 6px;
+  min-height: 38px;
+  font-size: 0.82rem;
+}
+.lens {
+  padding: 8px;
+  background: #fff8d8;
+  border: 1px solid #ecdfa6;
+  border-radius: 5px;
+  margin-top: 8px;
+}
+.lens svg {
+  background: white;
+  touch-action: pan-y;
+  min-height: 3.4rem;
+}
+.zoomActions {
+  gap: 4px;
+  margin-bottom: 6px;
+}
+.zoomActions button {
+  display: grid;
+  place-items: center;
+  min-width: 42px;
+  min-height: 44px;
+  color: var(--fern);
+}
+.zoomActions button:disabled {
+  opacity: 0.45;
+}
+.zoomActions select {
+  width: auto;
+  min-width: 70px;
+  padding: 4px;
+  font-size: 0.96rem;
+}
+.zoomActions button:last-child {
+  margin-left: auto;
+}
+.rangeMoments {
+  margin-top: 6px;
+  color: var(--ink);
+  font-size: 0.85rem;
+}
+.rangeMoments strong {
+  display: block;
+  margin-bottom: 4px;
+}
+.rangeMoment,
+.rangeMoments summary {
+  min-height: 44px;
+  cursor: pointer;
+  padding: 8px 2px;
+  border-top: 1px solid #e5dbb9;
+  text-align: left;
+  color: var(--fern);
+  font-weight: 650;
+  line-height: 1.5;
+}
+.rangeMoment {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+.rangeMoment span:first-of-type {
+  font-variant-numeric: tabular-nums;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.rangeMoment span:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.rangeMoment:hover,
+.rangeMoments summary:hover {
+  background: var(--warm);
+}
+.rangeMoment[aria-current] {
+  color: #502a91;
+}
+
+@media (max-width: 1250px) {
+  .home span,
+  .dateLine .id,
+  .heading .find span {
+    display: none;
+  }
+  .watch .header:global(.highlightHeader) {
+    gap: 12px;
+  }
+  .showTitle {
+    padding-left: 12px;
+  }
+  .deckLabel small {
+    display: none;
+  }
+  .toggles {
+    gap: 2px 4px;
+  }
+  .toggles > button,
+  .more summary,
+  .community summary {
+    padding-inline: 7px;
+  }
+}
+@media (min-width: 640px) and (max-width: 767px) and (max-height: 480px),
+  (min-width: 768px) and (max-width: 1079px) and (max-height: 820px) {
+  .watch:global(.page) {
+    --rail: clamp(318px, 41vw, 410px);
+    --gut: 10px;
+    gap: 9px var(--gut);
+  }
+  .watch .header:global(.highlightHeader) {
+    gap: 7px;
+    min-height: 60px;
+    padding: 4px 0;
+  }
+  .showTitle {
+    padding-left: 8px;
+  }
+  .searchLink span,
+  .toolbar .external span,
+  .itemMeta .origin ~ .whenMissing,
+  .evidence summary svg:first-child {
+    display: none;
+  }
+  .toolbar .external,
+  .header .searchLink {
+    min-width: 44px;
+  }
+  .toolbar :global(.archiveModeSwitch) {
+    gap: 6px;
+  }
+  .watch .toolbar :global(.archiveModeButton) {
+    padding-inline: 5px;
+    font-size: 0.91rem;
+  }
+  .watch .panel:global(.highlightListPanel) {
+    max-height: calc(100dvh - 78px);
+    padding-right: 6px;
+  }
+  .heading {
+    gap: 4px;
+  }
+  .heading .filterTrigger {
+    padding-inline: 4px;
+  }
+  .heading .community summary {
+    padding-inline: 6px;
+  }
+  .watch .panel .card:global(.momentCard) {
+    padding: 13px 0;
+    gap: 8px;
+  }
+  .watch .panel .card:is(:global(.isSelected), [data-playing='true']) {
+    padding-inline: 8px;
+  }
+  .watch .card .thumb {
+    width: 31%;
+  }
+  .itemHeader {
+    gap: 7px;
+  }
+  .words h3,
+  .wideTitle {
+    font-size: 0.98rem;
+  }
+  .itemMeta {
+    gap: 3px 6px;
+  }
+  .watch .card .actions {
+    gap: 0 5px;
+  }
+  .watch .card .actions > button {
+    padding-inline: 6px;
+  }
+  .watch .selected:global(.selectedMomentSummary) {
+    min-height: 50px;
+    gap: 7px;
+  }
+  .selected .deckLabel span,
+  .selected .first span {
+    font-size: 0.91rem;
+  }
+}
+@media (min-width: 640px) and (max-width: 767px) and (max-height: 480px),
+  (min-width: 768px) and (max-width: 930px) and (max-height: 820px) {
+  .toolbar :global(.archiveModeSwitch) {
+    gap: 4px;
+  }
+  .watch .toolbar :global(.archiveModeButton) {
+    font-size: 0.86rem;
+    gap: 4px;
+    padding-inline: 5px;
+  }
+  .heading .community:not([open]) summary svg {
+    display: none;
+  }
+  .heading .community summary {
+    font-size: 0.78rem;
+    padding-inline: 5px;
+  }
+  .heading .filterTrigger {
+    font-size: 0.81rem;
+    padding-inline: 2px;
+  }
+  .sort select {
+    font-size: 0.89rem;
+    padding-inline: 4px;
+  }
+  .heading {
+    gap: 2px;
+  }
+}
+@media (max-width: 639px),
+  (max-width: 767px) and (min-height: 481px),
+  (max-width: 1079px) and (min-height: 821px) {
+  .watch:global(.page) {
+    --gut: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    min-width: 0;
+    --height: max(306px, calc((100vw - 2 * var(--gut)) * 0.5625));
+  }
+  .watch::before {
+    display: none;
+  }
+  .watch .header:global(.highlightHeader) {
+    order: -6;
+    min-height: 68px;
+    margin-inline: calc(-1 * var(--gut));
+    padding: 7px var(--gut);
+    background-color: #fff8d9;
+    box-shadow: inset 0 4px var(--sun), inset 0 -1px #eee6be;
+  }
+  .watch :global(.archiveDetailContent) {
+    display: contents;
+  }
+  .watch :global(.archiveDetailPlayerColumn) {
+    order: -5;
+    position: sticky;
+    top: var(--top);
+    z-index: 20;
+    border-radius: 0;
+    align-self: stretch;
+    scroll-margin-top: var(--top);
+  }
+  .watch :global(.archiveDetailPlayer) {
+    min-height: 306px;
+    max-height: none;
+  }
+  .watch .selected:global(.selectedMomentSummary) {
+    order: -4;
+    position: sticky;
+    top: calc(var(--top) + var(--height));
+    z-index: 18;
+    padding: 3px 10px;
+    gap: 7px;
+    min-height: 51px;
+  }
+  .channel {
+    order: -2;
+    position: static;
+    min-height: 300px;
+    height: calc(100dvh - var(--height) - 175px);
+  }
+  .channel p {
+    padding: 8px 12px;
+  }
+  .toolbar {
+    order: -3;
+    justify-content: space-between;
+    gap: 4px;
+    border-bottom: 1px solid var(--line);
+    min-height: 56px;
+  }
+  .watch .panel:global(.highlightListPanel) {
+    order: -2;
+    position: static;
+    max-height: none;
+    width: 100%;
+    overflow: visible;
+    padding: 6px 0 16px;
+    scrollbar-gutter: auto;
+    gap: 5px;
+  }
+  .watch .playerTools:global(.highlightPlayerColumn) {
+    order: 1;
+    margin: 0 0 26px;
+  }
+  .watch :global(.archiveOverviewPanel) {
+    margin: 12px 0;
+  }
+  /* Account for the playing surface for every focus target, including
+    links within a long expanded reason and controls in the timeline. */
+  :global(html):has(.watch) {
+    scroll-padding-block-start: calc(max(306px, 56.25vw) + env(safe-area-inset-top, 0px) + 55px);
+  }
+  :global(html):has(.watch .notice) {
+    scroll-padding-block-start: calc(max(306px, 56.25vw) + env(safe-area-inset-top, 0px) + 86px);
+  }
+  .detail:has(.notice) .selected:global(.selectedMomentSummary) {
+    position: static;
+  }
+  .jump {
+    display: inline-flex;
+  }
+  .graph svg[role='slider'] {
+    min-height: 72px;
+  }
+  .watch .panel .card:global(.momentCard) {
+    padding-block: 16px;
+    gap: 10px;
+  }
+  .filters select,
+  .more select,
+  .zoomActions select {
+    font-size: 1rem;
+    min-height: 44px;
+  }
+  .more summary,
+  .toggles > button,
+  .community summary,
+  .bookmark,
+  .smallButton,
+  .jump,
+  .find,
+  .stamps button {
+    min-height: 44px;
+  }
+  .community summary {
+    line-height: 44px;
+  }
+  .toggles .community .fullLabel {
+    display: inline;
+  }
+  .words h3,
+  .wideTitle {
+    font-size: 1.13rem;
+  }
+  .words .itemMeta {
+    gap: 2px 10px;
+  }
+  .deckLabel small {
+    display: inline;
+  }
+}
+@media (min-width: 768px) and (max-width: 1079px) and (min-height: 821px) {
+  .watch .panel .card:global(.momentCard) {
+    padding: 18px 0;
+  }
+  .card:has(.thumb:not([hidden])) .itemHeader {
+    display: grid;
+    grid-template-columns: clamp(178px, 28%, 260px) minmax(0, 1fr) 48px;
+  }
+  .watch .card .thumb {
+    width: 100%;
+  }
+  .watch .panel .card .actions {
+    grid-template-columns: max(180px, 8rem) max(100px, 4rem) auto;
+    justify-content: start;
+  }
+  .heading .find {
+    margin-right: 12px;
+  }
+  .toggles {
+    gap: 10px;
+  }
+}
+@media (max-width: 639px), (max-width: 767px) and (min-height: 481px) {
+  .watch:global(.page) {
+    --gut: 0px;
+    padding: 0 0 max(26px, env(safe-area-inset-bottom));
+    gap: 0;
+  }
+  .watch .header:global(.highlightHeader) {
+    padding: 6px 12px 3px;
+    min-height: 60px;
+    gap: 9px;
+  }
+  .first > svg:first-child {
+    width: 26px;
+    height: 26px;
+    padding: 6px;
+  }
+  .first .fromList {
+    font-size: 0.78rem;
+  }
+  .first > svg:last-child {
+    width: 15px;
+  }
+  .sort select {
+    font-size: 0.91rem;
+    padding: 0 5px;
+  }
+  .sort {
+    max-width: 145px;
+    min-width: 102px;
+  }
+  .heading .filterTrigger {
+    padding: 0 4px;
+    font-size: 0.8rem;
+  }
+  .heading .community summary {
+    font-size: 0.77rem;
+    padding-inline: 6px;
+  }
+  .heading .jump span,
+  .heading .find span {
+    display: none;
+  }
+  .heading .jump svg,
+  .heading .find svg {
+    display: block;
+    width: 19px;
+    height: 19px;
+  }
+  .watch .heading .jump,
+  .watch .heading .find,
+  .watch .heading .filterTrigger {
+    min-width: 42px;
+    min-height: 44px;
+  }
+  .watch .heading {
+    gap: 2px;
+  }
+  .quickFind {
+    order: 3;
+  }
+  .caution {
+    font-size: 0.76rem;
+    letter-spacing: 0;
+  }
+
+  .home {
+    gap: 2px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .home svg {
+    width: 14px;
+  }
+  .home img {
+    width: 35px;
+    height: 35px;
+  }
+  .header .searchLink {
+    min-width: 44px;
+    padding: 0;
+    min-height: 44px;
+  }
+  .header .searchLink span {
+    display: none;
+  }
+  .showTitle {
+    border: 0;
+    padding: 0;
+  }
+  .watch .header h1 {
+    font-size: 0.94rem;
+    letter-spacing: 0;
+  }
+  .dateLine {
+    font-size: 0.72rem;
+    gap: 8px;
+  }
+  .watch .selected:global(.selectedMomentSummary) {
+    padding: 2px 12px;
+    min-height: 48px;
+    gap: 8px;
+  }
+  .selected .deckLabel span,
+  .selected .first span {
+    font-size: 0.87rem;
+  }
+  .selected .fromList,
+  .selected > :global(.selectedMomentBadge) {
+    font-size: 0.75rem;
+    gap: 3px;
+  }
+  .first,
+  .deckLabel {
+    gap: 10px;
+    justify-content: flex-start;
+  }
+  .selected .step {
+    min-width: 42px;
+  }
+  .deckLabel small {
+    display: none;
+  }
+  .toolbar {
+    padding: 0 12px;
+    min-height: 50px;
+  }
+  .toolbar :global(.archiveModeSwitch) {
+    width: auto;
+    gap: 6px;
+  }
+  .watch .toolbar :global(.archiveModeButton) {
+    font-size: 0.91rem;
+    gap: 5px;
+    min-height: 46px;
+    padding: 0 6px;
+  }
+  .toolbar .external {
+    padding: 0 3px;
+    font-size: 0.78rem;
+    gap: 4px;
+  }
+  .watch .panel:global(.highlightListPanel) {
+    padding: 6px 14px 12px;
+    gap: 6px;
+  }
+  .heading {
+    gap: 2px 6px;
+  }
+  .heading h2 {
+    font-size: 0.98rem;
+    min-height: 36px;
+  }
+  .heading h2 svg {
+    display: none;
+  }
+  .heading h2 span {
+    font-size: 0.77rem;
+  }
+  .heading .find,
+  .heading .jump {
+    font-size: 0.79rem;
+    padding: 0 3px;
+    gap: 4px;
+    min-height: 40px;
+  }
+  .filters {
+    gap: 7px;
+  }
+  .filters select {
+    padding: 6px 7px;
+  }
+  .toggles {
+    gap: 4px;
+  }
+  .fullLabel,
+  .toggles .community .fullLabel,
+  .more summary svg:last-child {
+    display: none;
+  }
+  .shortLabel {
+    display: inline;
+  }
+  .toggles > button,
+  .more summary,
+  .community summary {
+    font-size: 0.8rem;
+    padding-inline: 8px;
+  }
+  .community[open] .fullLabel {
+    display: inline;
+  }
+  .caution {
+    line-height: 1.55;
+    margin: 0;
+    font-size: 0.75rem;
+  }
+  .watch .panel .card:global(.momentCard) {
+    padding: 14px 0;
+    gap: 9px;
+  }
+  .watch .panel .card:is(:global(.isSelected), [data-playing='true']) {
+    padding-inline: 8px;
+  }
+  .itemHeader {
+    gap: 9px;
+  }
+  .itemHeader .bookmark {
+    min-width: 40px;
+    margin-right: 0;
+  }
+  .watch .card .thumb {
+    width: clamp(96px, 32%, 165px);
+  }
+  .thumb .length {
+    font-size: 0.68rem;
+    bottom: 2px;
+    right: 2px;
+  }
+  .words .itemMeta {
+    gap: 0 6px;
+    font-size: 0.73rem;
+  }
+  .words h3,
+  .wideTitle {
+    font-size: 1rem;
+    line-height: 1.45;
+    letter-spacing: 0;
+  }
+  .itemMeta :global(.momentTimestampButton) {
+    min-height: 34px;
+    font-size: 0.93rem;
+  }
+  .description {
+    font-size: 0.91rem;
+    line-height: 1.65;
+  }
+  .watch .card .actions {
+    gap: 0 6px;
+  }
+  .watch .card .actions > button,
+  .evidence summary {
+    font-size: 0.86rem;
+    padding-inline: 10px;
+  }
+  .evidence summary {
+    font-size: 0.78rem;
+    padding-inline: 3px;
+    gap: 3px;
+  }
+  .watch .playerTools:global(.highlightPlayerColumn) {
+    padding: 4px 14px;
+  }
+  .timelineTitle {
+    gap: 6px;
+  }
+  .timelineTitle h2 {
+    font-size: 0.98rem;
+  }
+  .timelineTitle h2 svg {
+    display: none;
+  }
+  .timelineTitle .jump {
+    padding-inline: 0;
+  }
+  .now {
+    font-size: 0.78rem;
+  }
+  .watch :global(.archiveOverviewPanel) {
+    padding: 16px;
+    margin: 0;
+    border: 0;
+  }
+  .watch :global(.archiveOverviewPanel) h2 {
+    font-size: 1.17rem;
+  }
+}
+@media (min-width: 346px) and (max-width: 414px) {
+  .heading .community:not([open]) summary svg {
+    display: none;
+  }
+  .heading .community summary {
+    gap: 3px;
+    padding-inline: 5px;
+  }
+}
+@media (max-width: 535px) {
+  .toolbar .external span {
+    display: none;
+  }
+  .toolbar .external svg {
+    width: 18px;
+    height: 18px;
+  }
+  .toolbar {
+    gap: 0;
+    padding-inline: 8px;
+  }
+  .watch .toolbar :global(.archiveModeButton) {
+    padding-inline: 5px;
+  }
+}
+@media (max-width: 392px) {
+  .toolbar :global(.archiveModeSwitch) {
+    gap: 4px;
+  }
+  .watch .toolbar :global(.archiveModeButton) {
+    font-size: 0.87rem;
+    gap: 4px;
+    padding-inline: 4px;
+  }
+  .watch .toolbar :global(.archiveModeButton) svg {
+    width: 16px;
+  }
+  .toolbar .total {
+    font-size: 0.8rem;
+  }
+}
+@media (max-width: 385px) {
+  .watch .panel:global(.highlightListPanel) {
+    padding-inline: 11px;
+  }
+  .toolbar .external {
+    min-width: 42px;
+  }
+  .toolbar .external svg {
+    width: 18px;
+    height: 18px;
+  }
+  .external span,
+  .itemMeta .origin ~ .whenMissing,
+  .evidence summary svg:first-child,
+  .heading .filterTrigger span {
+    display: none;
+  }
+  .toggles > button,
+  .more summary,
+  .community summary {
+    font-size: 0.76rem;
+    padding-inline: 6px;
+  }
+  .watch .panel .card:global(.momentCard) {
+    gap: 8px;
+  }
+  .watch .card .thumb {
+    width: 30%;
+  }
+  .words .itemMeta {
+    gap: 0 5px;
+  }
+  .words h3,
+  .wideTitle {
+    font-size: 0.96rem;
+  }
+  .itemHeader {
+    gap: 6px;
+  }
+  .watch .card .actions > button {
+    padding-inline: 5px;
+    font-size: 0.83rem;
+  }
+  .heading h2 span {
+    font-size: 0.71rem;
+  }
+  .zoomActions {
+    gap: 1px;
+  }
+  .zoomActions button {
+    min-width: 36px;
+  }
+}
+@media (max-width: 345px) {
+  .first > svg:last-child,
+  .watch .heading .community:not([open]) summary span,
+  .toggles .more summary svg,
+  .watch .toolbar :global(.archiveModeButton) svg,
+  .timelineTitle .now::before {
+    display: none;
+  }
+  .heading h2 {
+    gap: 4px;
+  }
+  .heading .community summary {
+    min-width: 42px;
+  }
+  .watch .panel:global(.highlightListPanel) {
+    padding-inline: 9px;
+    gap: 4px;
+  }
+  .words h3,
+  .wideTitle {
+    font-size: 0.92rem;
+  }
+  .itemMeta :global(.momentTimestampButton) {
+    font-size: 0.88rem;
+  }
+  .watch .card .thumb {
+    width: 27%;
+  }
+  .watch .panel .card:global(.momentCard) {
+    padding-block: 10px;
+    gap: 6px;
+  }
+  .watch .heading .jump,
+  .watch .heading .find,
+  .watch .heading .filterTrigger {
+    padding: 0;
+  }
+  .timelineTitle {
+    gap: 5px;
+  }
+  .timelineTitle h2 {
+    font-size: 0.87rem;
+  }
+  .timelineTitle .now {
+    font-size: 0.73rem;
+  }
+  .timelineTitle .jump {
+    font-size: 0.76rem;
+  }
+}
+@media (max-width: 639px) and (max-height: 620px),
+  (max-width: 767px) and (min-height: 481px) and (max-height: 620px) {
+  .watch :global(.archiveDetailPlayerColumn),
+  .watch .selected:global(.selectedMomentSummary) {
+    position: static;
+  }
+  .watch :global(.archiveDetailPlayer) {
+    max-height: max(300px, calc(100dvh - 54px - env(safe-area-inset-bottom, 0px)));
+  }
+  :global(html):has(.watch),
+  :global(html):has(.watch .notice) {
+    scroll-padding-block-start: 8px;
+  }
+}
+@media (max-width: 639px) and (max-height: 800px),
+  (max-width: 767px) and (min-height: 481px) and (max-height: 800px) {
+  .watch .card:not(:has(.wideTitle)) .actions {
+    grid-row: 2;
+  }
+  .watch .card:not(:has(.wideTitle)) :is(:global(.shareMomentFeedback), .manualLink) {
+    grid-row: 3;
+  }
+}
+@media (max-width: 380px) and (max-height: 710px) {
+  .watch .header:global(.highlightHeader) {
+    padding-block: 4px 2px;
+    min-height: 52px;
+  }
+  .watch .selected:global(.selectedMomentSummary) {
+    padding-block: 1px;
+    min-height: 44px;
+  }
+  .toolbar {
+    min-height: 44px;
+  }
+  .watch .toolbar :global(.archiveModeButton) {
+    min-height: 43px;
+  }
+  .watch .panel:global(.highlightListPanel) {
+    padding-top: 2px;
+    gap: 3px;
+  }
+  .heading .community summary {
+    font-size: 0.77rem;
+  }
+  .watch .panel .card:global(.momentCard) {
+    padding-top: 7px;
+    gap: 6px;
+  }
+  .itemMeta :global(.momentTimestampButton) {
+    min-height: 29px;
+  }
+  .words h3,
+  .wideTitle {
+    font-size: 0.91rem;
+  }
+}
+@media (max-width: 639px), (max-width: 767px) and (min-height: 481px) {
+  :global(html):has(.watch) {
+    scrollbar-gutter: auto;
+  }
+}
+@media (min-width: 768px) and (max-width: 1079px) and (min-height: 821px) {
+  .watch .heading .find span {
+    display: inline;
+  }
+  .watch .heading {
+    justify-content: flex-start;
+    gap: 12px;
+  }
+  .watch .heading .jump {
+    margin-left: auto;
+  }
+}
+
+/* Fit the whole auto-follow region under the sticky deck, even when
+   the browser toolbar changes height. Keep the live iframe separate. */
+@media (max-width: 639px), (max-width: 767px) and (min-height: 481px) {
+  .channel:has(.history:not([hidden])) {
+    min-height: 155px;
+    height: calc(100dvh - var(--height) - 158px - var(--top));
+  }
+}
+@media (max-width: 639px) and (max-height: 710px),
+  (max-width: 767px) and (min-height: 481px) and (max-height: 710px) {
+  .watch .detail[data-mode='chat'] .selected:global(.selectedMomentSummary) {
+    order: -1;
+    position: static;
+  }
+  .channel:has(.history:not([hidden])) {
+    height: calc(100dvh - var(--height) - 110px - var(--top));
+  }
+  .channel .history .logIntro {
+    padding: 3px 8px;
+  }
+  .channel .history .logIntro p {
+    font-size: 0.75rem;
+    line-height: 1.4;
+  }
+  .channel .turns li:first-child h2 {
+    margin-top: 0;
+    padding-top: 3px;
+  }
+}
+
+/* Historical responses and today's live channel must not look interchangeable. */
+.channel {
+  grid-template-rows: auto minmax(0, 1fr);
+  container: archiveChat / inline-size;
+}
+.channel .chatSwitch {
+  display: flex;
+  gap: 12px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--line);
+}
+.channel .chatSwitch button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 46px;
+  font-weight: 700;
+  font-size: 0.91rem;
+  color: var(--quiet);
+  gap: 6px;
+  padding: 0 6px;
+  border-radius: 0;
+  border-bottom: 3px solid transparent;
+}
+.channel .chatSwitch button[aria-pressed='true'] {
+  border-color: var(--fern);
+  color: var(--fern);
+}
+.channel .chatSwitch button:hover,
+.turns button:hover {
+  background: var(--tint);
+}
+.channel .history,
+.liveLog {
+  display: grid;
+  overflow: auto;
+  grid-template-rows: auto minmax(6rem, 1fr);
+  min-width: 0;
+  min-height: 0;
+  isolation: isolate;
+}
+.channel .history[hidden],
+.channel .liveLog[hidden],
+.channel .emptyLog[hidden] {
+  display: none;
+}
+.channel .logIntro {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: #f6f8f4;
+  padding: 9px 12px;
+}
+.channel p {
+  padding: 0;
+  margin: 0;
+  color: var(--quiet);
+  text-wrap: pretty;
+  letter-spacing: 0.01em;
+}
+.channel .liveLog:focus-visible {
+  outline: 3px solid #117b72;
+  outline-offset: -3px;
+}
+.channel .liveLog p {
+  padding: 8px 12px;
+  background: var(--warm);
+  color: var(--ink);
+}
+.channel .emptyLog {
+  padding: 18px;
+}
+.channel .emptyLog p + p {
+  margin-top: 10px;
+}
+.channel .logIntro button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 88px;
+  flex: none;
+  white-space: nowrap;
+  font-size: 0.8rem;
+  border: 1px solid var(--line);
+  color: var(--fern);
+  background: #fff;
+  padding: 0 7px;
+  font-weight: 700;
+  gap: 5px;
+  border-radius: 5px;
+}
+.channel .logIntro button[aria-pressed='true'] {
+  background: var(--tint);
+  border-color: #9bbdb3;
+}
+.turns {
+  list-style: none;
+  margin: 0;
+  padding: 0 8px 22px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.turns li {
+  margin: 0;
+}
+.turns h2 {
+  font-weight: 750;
+  line-height: 1.55;
+  margin: 14px 0 4px;
+  padding: 8px 8px 0;
+  font-size: 0.98rem;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+  border-top: 1px solid var(--line);
+}
+.turns li:first-child h2 {
+  margin-top: 4px;
+  border: 0;
+}
+.turns button {
+  display: grid;
+  min-height: 44px;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  gap: 10px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 4px;
+  width: 100%;
+  text-align: left;
+  justify-content: flex-start;
+  align-items: center;
+  color: var(--ink);
+  line-height: 1.45;
+}
+.turns span {
+  font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--fern);
+  letter-spacing: 0.01em;
+}
+.turns strong {
+  font-size: 0.88rem;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.turns li[data-type='chat'] svg:first-of-type {
+  color: #655094;
+}
+.turns li[data-type='speech'] svg:first-of-type {
+  color: var(--fern);
+}
+.turns button > svg:last-child {
+  color: var(--fern);
+}
+.turns button[aria-current='time'] {
+  background: var(--warm);
+  box-shadow: inset 3px 0 0 #ca8201;
+}
+.turns button[aria-current='time'] strong {
+  font-weight: 750;
+}
+@container archiveChat (max-width:434px) {
+  .channel .chatSwitch {
+    gap: 6px;
+    padding: 0 6px;
+  }
+  .channel .logIntro {
+    padding: 6px 11px;
+    gap: 8px;
+  }
+  .channel .chatSwitch button {
+    font-size: 0.855rem;
+    gap: 4px;
+  }
+  .channel .logIntro p {
+    font-size: 0.76rem;
+    line-height: 1.6;
+  }
+  .turns button {
+    gap: 8px;
+    padding: 6px;
+  }
+  .turns h2 {
+    font-size: 0.91rem;
+  }
+  .turns strong {
+    font-size: 0.84rem;
+  }
+}
+@media (min-width: 1510px) {
+  .watch .toolbar .external span {
+    display: inline;
+  }
+}
+
+.watch .selected .deckTitle {
+  display: grid;
+  min-width: 0;
+  gap: 1px;
+  text-align: left;
+}
+.watch .selected .deckTitle > span,
+.caption {
+  display: block;
+  line-height: 1.35;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.caption {
+  color: var(--fern);
+  font-size: 0.77rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+.watch .selected .deckLabel:has(.caption) {
+  align-self: stretch;
+  padding-block: 0;
+}
+.watch .selected .deckLabel:has(.caption) span {
+  text-decoration: none;
+}
+.watch .selected .deckLabel:has(.caption):hover span > span {
+  text-decoration: underline;
+}
+
+.watch .selected[data-beyond='true'] {
+  background: #f1f6ee;
+}
+.selected[data-beyond='true'] > :global(.selectedMomentBadge) {
+  display: grid;
+  font-size: 0.77rem;
+  line-height: 1.3;
+  gap: 1px;
+  padding-inline-end: 0.8em;
+  border-inline-end: 1px solid #9cb9aa;
+}
+.selected[data-beyond='true'] time {
+  font-size: 0.83rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.015em;
+  color: var(--ink);
+}
+
+.manualLink {
+  display: grid;
+  gap: 5px;
+  color: var(--quiet);
+  font-size: 0.845rem;
+  line-height: 1.6;
+}
+.manualLink input {
+  min-width: 0;
+  width: 100%;
+  height: 44px;
+  padding: 6px 10px;
+  border: 1px solid #859e90;
+  background: var(--paper);
+  color: var(--ink);
+  border-radius: 5px;
+  font-size: 1rem;
+}
+.watch .card .wideTitle {
+  margin: 0;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  word-break: normal;
+  text-wrap: pretty;
+}
+
+/* A landscape phone can have room for the two panes but very
+   little height. Keep the controls in one line ahead of the list. */
+@media (min-width: 640px) and (max-width: 817px) and (max-height: 480px),
+  (min-width: 768px) and (max-width: 817px) and (max-height: 820px) {
+  .watch .toolbar :global(.archiveModeButton) svg,
+  .heading .filterTrigger span,
+  .heading .community:not([open]) summary span {
+    display: none;
+  }
+  .watch .heading .filterTrigger,
+  .watch .heading .community summary {
+    min-width: 42px;
+    justify-content: center;
+    padding: 0 3px;
+  }
+  .watch .heading .community:not([open]) summary svg {
+    display: block;
+  }
+  .watch .sort {
+    min-width: 98px;
+  }
+  .watch .card .actions > button {
+    font-size: 0.84rem;
+    padding-inline: 5px;
+  }
+  .watch .panel .card:global(.momentCard) {
+    padding-block: 9px;
+    gap: 6px;
+  }
+  .words h3,
+  .wideTitle {
+    font-size: 0.94rem;
+  }
+  .itemMeta :global(.momentTimestampButton) {
+    font-size: 0.88rem;
+  }
+}
+@media (min-width: 640px) and (max-height: 480px) {
+  .watch:global(.page) {
+    --gut: 0px;
+    --rail: min(41vw, calc(100% - 400px));
+    gap: 0;
+  }
+  .watch .header:global(.highlightHeader) {
+    padding: 3px 8px 2px;
+    min-height: 52px;
+    gap: 6px;
+  }
+  .watch .toolbar {
+    padding: 2px 5px 0;
+    gap: 3px;
+  }
+  .watch .toolbar :global(.archiveModeButton) {
+    min-height: 43px;
+  }
+  .watch .toolbar .external {
+    min-width: 42px;
+  }
+  .watch .panel:global(.highlightListPanel) {
+    max-height: calc(100dvh - 52px);
+    padding: 4px 6px 14px;
+  }
+  .watch .channel {
+    min-height: 240px;
+    height: calc(100dvh - 52px);
+  }
+  .watch .channel .logIntro {
+    padding: 4px 6px;
+    gap: 5px;
+  }
+  .watch .channel .logIntro p {
+    line-height: 1.45;
+  }
+  .watch .channel .turns li:first-child h2 {
+    margin-top: 0;
+    padding-top: 4px;
+  }
+}
+@media (min-width: 640px) and (max-width: 705px) and (max-height: 480px) {
+  .watch .toolbar .total,
+  .watch .channel .chatSwitch svg,
+  .watch .channel .turns button > svg:last-child {
+    display: none;
+  }
+  .watch .toolbar :global(.archiveModeButton) {
+    padding-inline: 2px;
+    font-size: 0.81rem;
+  }
+  .watch .toolbar :global(.archiveModeSwitch) {
+    gap: 1px;
+  }
+  .watch .channel .chatSwitch {
+    gap: 2px;
+    padding-inline: 3px;
+  }
+  .watch .channel .chatSwitch button {
+    font-size: 0.82rem;
+    padding-inline: 3px;
+  }
+  .watch .channel .logIntro button {
+    min-width: 44px;
+    padding-inline: 0;
+    font-size: 0;
+    gap: 0;
+  }
+  .watch .channel .turns span {
+    font-size: 0.75rem;
+  }
+  .watch .channel .turns button {
+    gap: 4px;
+    padding-inline: 3px;
+    grid-template-columns: auto auto minmax(0, 1fr);
+  }
+  .watch .heading .community summary {
+    min-width: 32px;
+  }
+  .watch .heading .filterTrigger,
+  .watch .heading .find {
+    min-width: 36px;
+  }
+  .watch .sort {
+    min-width: 86px;
+  }
+  .watch .sort select {
+    font-size: 0.815rem;
+    padding: 0 2px;
+  }
+  .watch .card .actions {
+    grid-template-columns: 1fr auto;
+  }
+  .watch .card .actions .evidence {
+    grid-column: 1/-1;
+  }
+}
+
+@media (min-width: 640px) and (max-width: 730px) and (max-height: 480px),
+  (min-width: 731px) and (max-width: 817px) and (max-height: 380px) {
+  .watch .card:not(:has(.wideTitle)) .actions {
+    grid-row: 2;
+  }
+  .watch .card .actions .evidence {
+    justify-self: stretch;
+  }
+  .watch .card .actions .evidence summary {
+    min-height: 40px;
+  }
+  .watch .card .actions > button {
+    gap: 3px;
+  }
+  .watch .panel .card:global(.momentCard) {
+    gap: 3px;
+  }
+  .watch .description,
+  .watch .limited {
+    font-size: 0.855rem;
+  }
+  .watch .drawer .filters {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* On a low landscape screen the video still needs 300px of height.
+   Reserve the home link, privacy button and search link above it.
+   The full stream title and date remain available in 配信情報. */
+@media (min-width: 640px) and (max-height: 409px) {
+  .watch:has(:global(.isHighlights) .selected) .showTitle {
+    display: block;
+    overflow: hidden;
+    clip-path: inset(50%);
+    height: 1px;
+  }
+  .watch .header .home span,
+  .watch .header .searchLink span {
+    display: none;
+  }
+  .watch .header .home {
+    gap: 2px;
+  }
+  .watch .header .home img {
+    width: 34px;
+    height: 34px;
+  }
+  .watch .header .searchLink {
+    min-width: 44px;
+  }
+  .watch:has(:global(.isHighlights) .selected) .header:global(.highlightHeader) {
+    min-height: max(52px, 2.5rem + 6px);
+  }
+  .watch .selected:global(.selectedMomentSummary) {
+    grid-area: 1/1/2/2;
+    position: absolute;
+    /* 8px edge + two 44px touch targets + 2px gap + 4px clearance. */
+    inset: auto 102px calc(100% + 3px) 64px;
+    z-index: 2;
+    min-height: max(46px, 2.5rem);
+    padding: 1px 4px;
+    gap: 4px;
+    background: transparent;
+  }
+  .watch .selected[data-playing='true'] {
+    background: #e5f4ec;
+    border-radius: 4px;
+  }
+  .watch .selected .deckLabel span,
+  .watch .selected .first span {
+    font-size: 0.88rem;
+  }
+  .watch .selected .first {
+    display: grid;
+    grid-template-columns: 30px minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    gap: 0 6px;
+    align-content: center;
+    line-height: 1.35;
+  }
+  .watch .selected .first > svg:first-child {
+    grid-row: 1 / -1;
+  }
+  .watch .selected .first .fromList {
+    font-size: 0.76rem;
+    color: var(--quiet);
+  }
+  .watch .selected .deckLabel small {
+    display: none;
+  }
+  .watch .selected .first > svg:last-child,
+  .watch .selected > :global(.selectedMomentBadge) svg {
+    display: none;
+  }
+  .watch .selected .step {
+    min-height: 44px;
+    background: transparent;
+    border-color: transparent;
+  }
+  .watch .selected .step:enabled:hover {
+    background: var(--fern);
+  }
+  /* If filtering leaves one item, give the caption the remaining space. */
+  .watch .selected:not(:has(.step:enabled)) .step {
+    display: none;
+  }
+}
+
+/* Size the controls to the text that actually fits on this side of the
+   player. On a large display the rail can still be very narrow. */
+@container archiveModes (width < 26rem) {
+  .watch .toolbar .external span {
+    display: none;
+  }
+  .watch .toolbar :global(.archiveModeSwitch) {
+    gap: 4px;
+  }
+  .watch .toolbar :global(.archiveModeButton) {
+    padding-inline: 3px;
+  }
+}
+@container archiveModes (width < 18rem) {
+  .watch .toolbar :global(.archiveModeSwitch) {
+    display: grid;
+    flex: 1 1 100%;
+    min-width: 0;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 2px;
+  }
+  .watch .toolbar :global(.archiveModeButton) {
+    padding-inline: 0;
+    white-space: normal;
+    text-wrap: balance;
+  }
+  .watch .toolbar :global(.archiveModeButton) svg,
+  .watch .toolbar .total {
+    display: none;
+  }
+}
+@container archiveModes (width < 13.25rem) {
+  .watch .toolbar :global(.archiveModeSwitch) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .watch .toolbar :global(.archiveModeButton):last-child {
+    grid-column: 1/-1;
+  }
+}
+@container archiveHeader (width < 17rem) {
+  .watch .home span,
+  .watch .searchLink span {
+    display: none;
+  }
+  .showTitle {
+    display: contents;
+  }
+  .watch .header h1 {
+    grid-area: 1/2;
+  }
+  .watch .dateLine {
+    grid-area: 2/1/3/-1;
+    justify-content: center;
+    row-gap: 0;
+  }
+  .watch .utilities {
+    grid-area: 1/3;
+  }
+}
+@container archiveMenu (width < 16rem) {
+  .watch .heading .sort {
+    flex-basis: 5.375rem;
+    max-width: 100%;
+    min-width: min(100%, 5.375rem);
+  }
+}
+@container archiveCard (width < 18rem) {
+  /* Let headings use the whole narrow pane when space is tight. */
+  .watch .itemHeader {
+    display: grid;
+    grid-template-columns: 34% minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 3px;
+  }
+  .watch .itemHeader .words {
+    display: contents;
+  }
+  .watch .itemHeader .thumb {
+    grid-area: 1/1;
+    width: 100%;
+    min-height: 42px;
+  }
+  .watch .itemHeader .itemMeta {
+    grid-area: 1/2;
+    gap: 0;
+    justify-content: start;
+  }
+  .watch .itemHeader:not(:has(.thumb:not([hidden]))) .itemMeta {
+    grid-column: 1/3;
+  }
+  .watch .itemHeader .bookmark {
+    grid-area: 1/3;
+    min-width: 38px;
+  }
+  .watch .itemHeader h3 {
+    grid-column: 1/-1;
+    text-wrap: pretty;
+  }
+  .watch .itemHeader :global(.momentSelectedText),
+  .watch .itemHeader .seen {
+    grid-column: 1/-1;
+    justify-self: start;
+  }
+}
+@container archiveCard (width < 17rem) {
+  .watch .panel .card .actions {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0 5px;
+  }
+  .watch .card .actions .evidence summary {
+    grid-column: 1/-1;
+  }
+  .watch .card .actions > :global(.watchMomentButton) {
+    white-space: normal;
+    text-wrap: balance;
+  }
+  .watch .card .actions > :global(.shareMomentButton),
+  .watch .evidence summary {
+    padding-inline: 2px;
+  }
+}
+@container archiveCard (width < 12rem) {
+  .watch .panel .card .actions {
+    grid-template-columns: 1fr 1fr;
+    row-gap: 4px;
+  }
+  .watch .card .actions > :global(.watchMomentButton) {
+    grid-column: 1/-1;
+  }
+  .watch .itemHeader .thumb {
+    grid-column: 1/3;
+  }
+  .watch .itemHeader .itemMeta {
+    grid-area: 2/1/3/-1;
+  }
+  .watch .card .actions .evidence summary {
+    grid-column: auto;
+    white-space: normal;
+    text-wrap: balance;
+  }
+}
+@container archiveChat (width < 14rem) {
+  .watch .channel .chatSwitch {
+    gap: 3px;
+  }
+  .watch .channel .chatSwitch button {
+    padding-inline: 1px;
+    text-wrap: balance;
+    flex: 5;
+    min-width: 0;
+  }
+  .watch .channel .chatSwitch button:last-child {
+    flex: 7;
+  }
+  .watch .channel .chatSwitch svg {
+    display: none;
+  }
+  .channel .logIntro {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .turns button {
+    grid-template-columns: auto 1fr auto;
+  }
+  .turns button > strong {
+    grid-column: 1/-1;
+  }
+  .turns button > svg:last-child {
+    grid-area: 1/3;
+  }
+}

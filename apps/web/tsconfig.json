@@ -19,7 +19,8 @@
       }
     ],
     "paths": {
-      "@/*": ["./src/*"]
+      "@/*": ["./src/*"],
+      "@audience/*": ["../api/src/analytics/*"]
     }
   },
   "include": [

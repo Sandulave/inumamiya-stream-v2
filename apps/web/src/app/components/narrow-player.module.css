@@ -1,0 +1,68 @@
+.prompt:global(.rotatePrompt) {
+  background: #142321;
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  grid-template-columns: minmax(0, 1fr);
+  text-align: left;
+}
+.prompt .preview {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  min-width: 0;
+}
+.preview > div {
+  min-width: 0;
+}
+.photo {
+  position: relative;
+  width: 37%;
+  flex: none;
+  aspect-ratio: 16/9;
+  overflow: hidden;
+  border-radius: 4px;
+}
+.prompt .preview strong {
+  font-size: 0.92rem;
+  line-height: 1.5;
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+  font-weight: 700;
+}
+.prompt .preview p {
+  color: #d6e3dc;
+  justify-content: start;
+  font-size: 0.77rem;
+  line-height: 1.45;
+}
+.actions {
+  display: flex;
+  gap: 10px;
+  width: 100%;
+}
+.prompt .actions a {
+  font-size: 0.88rem;
+  font-weight: 700;
+  flex: 1;
+  padding: 4px 8px;
+  gap: 6px;
+  min-height: 44px;
+  border-radius: 5px;
+  background: #ffdc4c;
+  color: #182e2b;
+}
+.prompt .actions a + a {
+  background: #27443d;
+  color: white;
+  border: 1px solid #719b8b;
+}
+@media (max-width: 335px) {
+  .prompt:global(.rotatePrompt) {
+    padding: 10px;
+  }
+  .prompt .actions a {
+    font-size: 0.84rem;
+  }
+}

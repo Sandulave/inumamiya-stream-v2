@@ -258,65 +258,51 @@ button:focus-visible {
 }
 
 .profileSliderViewport {
+  position: relative;
+  display: block;
   width: 224px;
   max-width: 100%;
   height: 224px;
-  overflow: hidden;
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  border-radius: var(--radius);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  background:
-    linear-gradient(135deg, rgba(255, 255, 255, 0.12), rgba(139, 92, 246, 0.08)),
-    rgba(7, 9, 24, 0.56);
-  box-shadow:
-    0 18px 52px rgba(0, 0, 0, 0.28),
-    0 0 44px rgba(101, 216, 255, 0.08),
-    inset 0 1px 0 rgba(255, 255, 255, 0.12);
-}
-
-.profileSliderDrag {
-  width: max-content;
-  transform: translateX(0);
-  cursor: grab;
+  border: 2px solid var(--border);
+  border-radius: 24px;
+  background: #fff;
+  padding: 10px;
+  box-shadow: 8px 8px 0 rgba(32, 32, 42, 0.12);
   touch-action: pan-y;
+  user-select: none;
+  cursor: pointer;
 }
-
-.profileSliderDrag.dragging {
-  cursor: grabbing;
-}
-
-.profileSliderAutoTrack {
-  display: flex;
-  gap: 1rem;
-  width: max-content;
-  padding: 0.75rem;
-  animation: marqueeScroll 36s linear infinite;
-  animation-play-state: paused;
-  will-change: transform;
-}
-
-.profileSliderViewport:hover .profileSliderAutoTrack,
-.profileSliderAutoTrack:hover {
-  animation-play-state: running;
-}
-
-.profileSliderItem {
-  flex: 0 0 200px;
-  width: 200px;
-  height: 200px;
-}
+.profileSliderViewport:disabled { cursor: default; }
 
 .galleryImageWrapper {
   position: relative;
+  display: block;
   width: 100%;
   height: 100%;
   overflow: hidden;
+  border: 2px solid var(--border);
   border-radius: 18px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  background: #08112d;
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.28);
+  background: #fffdf5;
+}
+.profilePages {
+  position: absolute;
+  display: flex;
+  gap: 4px;
+  inset: auto auto 12% 50%;
+  transform: translateX(-50%);
+  padding: 4px 6px;
+  border-radius: 9px;
+  background: #10352dee;
+}
+.profilePages span {
+  width: 4px;
+  height: 4px;
+  border-radius: 2px;
+  background: #fff;
+}
+.profilePages [data-current="true"] {
+  width: 10px;
+  background: #ffcf31;
 }
 
 .statusBanner {
@@ -1177,15 +1163,6 @@ button:focus-visible {
   text-align: center;
 }
 
-@keyframes marqueeScroll {
-  from {
-    transform: translateX(0);
-  }
-  to {
-    transform: translateX(-50%);
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -1196,9 +1173,6 @@ button:focus-visible {
     transition-duration: 0.01ms !important;
   }
 
-  .profileSliderAutoTrack {
-    animation: none !important;
-  }
 }
 
 @media (min-width: 760px) {
@@ -1290,12 +1264,6 @@ button:focus-visible {
   .profileSliderViewport {
     width: 194px;
     height: 194px;
-  }
-
-  .profileSliderItem {
-    width: 170px;
-    height: 170px;
-    flex-basis: 170px;
   }
 
   .tabPanel {
@@ -1464,20 +1432,6 @@ button:focus-visible {
 .statusBadge.offair {
   color: #20202a;
   background: var(--accent-orange);
-}
-
-.profileSliderViewport {
-  border: 2px solid var(--border);
-  border-radius: 24px;
-  background: #ffffff;
-  box-shadow: 8px 8px 0 rgba(32, 32, 42, 0.12);
-}
-
-.galleryImageWrapper {
-  border: 2px solid var(--border);
-  border-radius: 18px;
-  background: #fffdf5;
-  box-shadow: none;
 }
 
 .subscribeButton,

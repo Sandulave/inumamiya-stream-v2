@@ -1,12 +1,41 @@
 .station, .splitter { display: none; }
 .playerWrapper { overflow: hidden; background: #101413; border: 0; box-shadow: none; }
 .watchBar { background: var(--sun); }
+.watchTitle { position:absolute; clip-path:inset(50%); height:1px; width:1px; margin:0; overflow:hidden; white-space:nowrap; }
+.watchBar .channelSummary span { color:#3f452f; }
+.watchBar .channelSummary .onAir { color:#91172f; }
+.heroSection .profileHeading { margin:0; line-height:1.4; font-weight:800; }
 .watchBar .paneButton[aria-pressed="true"] { background: #fffdf4; border-color: transparent; box-shadow: none; }
+.watchPage .heroProfileSummary {
+  gap: 4px 8px;
+  padding-right: 0;
+  justify-content: space-between;
+}
+.watchPage .heroProfileSummary .usageTrigger {
+  font-size: .8125rem;
+  color: #16493d;
+  padding-inline: 4px;
+  text-underline-offset: 3px;
+  text-decoration: underline;
+}
 .watchPage .heroSection {
   border: 0;
   background: var(--sun);
   box-shadow: none;
 }
+
+.archiveSection .archiveLibraryLink {
+  width: fit-content;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  gap: 7px;
+  font-size: .9rem;
+  font-weight: 750;
+  color: var(--pine);
+  text-underline-offset: 4px;
+}
+.archiveSection .archiveLibraryLink:hover { text-decoration: underline; }
 .watchPage .heroSection::before, .watchPage .heroSection::after { content: none; }
 .watchPage .profileDescription { background: #fffdf4; border: none; box-shadow: none; }
 .watchPage :is(button, a, [tabindex]):focus-visible { outline: 3px solid #007763; outline-offset: -3px; }
@@ -49,9 +78,8 @@
     font: 1000 1.875rem/1 "Hiragino Maru Gothic ProN", Meiryo, sans-serif;
     transform: rotate(-3deg);
     letter-spacing: .04em;
-    paint-order: stroke fill;
-    -webkit-text-stroke: 5px #fffdf4;
-    text-shadow: 0 4px #fffdf4;
+    color: #20312c;
+    text-shadow: 1px 2px #fffdf4;
   }
   .profileToggle:hover span { text-decoration: underline; }
   .station .airSign {
@@ -121,7 +149,7 @@
   }
   .watchPage .heroSection { padding: 16px; border-radius: 8px; min-height: auto; }
   .watchPage .heroStatusBadge, .watchPage .pageLabel, .siteTitleSuffix { display: none; }
-  .heroSection h1 { font-size: 1.5rem; text-shadow: none; }
+  .heroSection .profileHeading { font-size: 1.5rem; text-shadow: none; }
   .watchPage .pageHeader { padding: 0; }
   .watchPage .heroLeft, .watchPage .viewerHeader { gap: 8px; }
   .watchPage .profileDescription { padding: 10px; font-size: .875rem; }
@@ -323,4 +351,17 @@
 @media (max-width: 1150px) {
   .station kbd, .station .profileToggle span { display: none; }
   .station { gap: 10px; }
+}
+
+@media (min-width: 1080px), (min-width: 920px) and (pointer: fine) {
+  @container (width < 56rem) {
+    .station kbd, .station .profileToggle span { display: none; }
+    .station { gap: 10px; }
+    .station .profileToggle strong {
+      font-size: 1.25rem;
+      line-height: 1.5;
+      margin-inline-end: 2px;
+      transform: none;
+    }
+  }
 }

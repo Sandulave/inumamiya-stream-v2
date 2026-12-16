@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, useSyncExternalStore, type PointerEvent } from 'react';
 
+import {feature} from '@/lib/audience';
 const key = 'inumamiya.viewer.pc.v1';
 export const desktopQuery = '(min-width:1080px), (min-width:920px) and (pointer:fine)';
 const defaults = { theater: false, chat: true, width: 350 };
@@ -60,14 +61,16 @@ export function useDesktopViewer() {
   }
 
   const toggleTheater = useCallback(() => {
+    feature('theater');
     setSettings(prev => ({ ...prev, theater: !prev.theater }));
     window.scrollTo({ top: 0, behavior: 'instant' });
   }, [setSettings]);
 
   const toggleChat = useCallback(() => {
+    feature(panel||!settings.chat?'chat':'chatHide');
     setPanel(null);
     setSettings(prev => ({ ...prev, chat: panel ? true : !prev.chat }));
-  }, [panel, setSettings]);
+  }, [panel, settings.chat, setSettings]);
 
   useEffect(() => {
     const media = matchMedia(desktopQuery);
@@ -75,7 +78,7 @@ export function useDesktopViewer() {
       if (!media.matches || event.defaultPrevented || event.repeat || event.isComposing ||
         event.keyCode === 229 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
         (event.target instanceof HTMLElement && (event.target.isContentEditable ||
-          event.target.closest('input, textarea, select, [role="textbox"], [role="dialog"]')))) return;
+          event.target.closest('input, textarea, select, [role="textbox"], [role="dialog"],dialog')))) return;
       switch (event.key.toLowerCase()) {
         case 't': toggleTheater(); break;
         case 'c': toggleChat(); break;

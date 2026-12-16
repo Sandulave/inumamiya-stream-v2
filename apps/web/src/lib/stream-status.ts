@@ -1,10 +1,13 @@
+import { API_BASE_URL } from '@/lib/viewer-api';
+
 export type StreamStatus = {
   isLive: boolean;
   title: string;
   game: string;
+  poster?: string;
+  startedAt?: number;
 };
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 const CACHE_MS = process.env.NODE_ENV === 'production' ? 15_000 : 0;
 
 // Only public channel metadata is shared. Expire it outright so a failed
@@ -26,7 +29,11 @@ async function fetchStatus(): Promise<StreamStatus | null> {
     return {
       isLive,
       title: stream.title,
+      ...(typeof stream.started_at==='string' && Number.isFinite(Date.parse(stream.started_at))?{startedAt:Date.parse(stream.started_at)}:{}),
       game: typeof stream.game_name === 'string' ? stream.game_name : '',
+      ...(typeof stream.thumbnail_url === 'string' &&
+        stream.thumbnail_url.startsWith('https://static-cdn.jtvnw.net/previews-ttv/') ?
+          { poster:stream.thumbnail_url.replace('{width}', '640').replace('{height}', '360') } : {}),
     };
   } catch {
     return null;

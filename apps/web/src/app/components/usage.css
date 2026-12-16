@@ -1,0 +1,124 @@
+.usageTrigger.usageTrigger,
+.usagePanel button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  border: 0;
+  cursor: pointer;
+  min-height: 44px;
+  min-width: 44px;
+  color: #20554f;
+  font: inherit;
+  font-weight: 700;
+  background: transparent;
+  border-radius: 8px;
+}
+.usageTrigger.usageTrigger {
+  font-size: 0.85rem;
+  flex: none;
+}
+.usageTrigger.usageTrigger:hover,
+.usageHeading button:hover {
+  background: #e0efe7;
+}
+.usagePanel {
+  margin: auto;
+  width: min(30rem, calc(100vw - 24px));
+  max-height: 88dvh;
+  overscroll-behavior: contain;
+  overflow: auto;
+  border: 0;
+  border-radius: 14px;
+  background: #fffefa;
+  color: #203a38;
+  box-shadow: 0 20px 52px #18393633;
+  text-align: left;
+}
+.usagePanel::backdrop {
+  background: rgba(18, 40, 43, 0.58);
+}
+.usagePanel section {
+  padding: 16px clamp(16px, 5vw, 26px) 22px;
+  border-top: 5px solid #f4c853;
+}
+.usagePanel .usageHeading,
+.usagePanel .usageChoice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.usagePanel .usageHeading h2 {
+  font-weight: 800;
+  line-height: 1.5;
+  font-size: 1.09rem;
+  letter-spacing: 0.01em;
+  margin: 0;
+  color: #143c39;
+}
+.usagePanel h3 {
+  font-size: 1rem;
+  font-weight: 800;
+  margin: 18px 0 0;
+}
+.usagePanel p {
+  font-size: 0.91rem;
+  line-height: 1.8;
+  color: #3b524f;
+  margin: 8px 0;
+  white-space: normal;
+}
+.usagePanel p a {
+  color: #006558;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.usagePanel .usageChoice {
+  margin-top: 16px;
+  background: #fff5cd;
+  padding: 6px 10px 6px 14px;
+  border-radius: 9px;
+  font-size: 0.94rem;
+}
+.usagePanel .usageChoice button {
+  font-size: 0.86rem;
+  flex: none;
+}
+.usageChoice button span {
+  background: #617570;
+  padding: 4px;
+  width: 46px;
+  border-radius: 20px;
+  display: flex;
+}
+.usageChoice button span::before {
+  content: '';
+  width: 19px;
+  height: 19px;
+  background: white;
+  border-radius: 100%;
+}
+.usageChoice button[aria-checked='true'] span {
+  background: #006658;
+  justify-content: end;
+}
+.usagePanel .usageNote {
+  font-size: 0.83rem;
+}
+.usagePanel .usageClose {
+  margin-top: 12px;
+  width: 100%;
+  color: white;
+  background: #115f54;
+}
+.usageTrigger:focus-visible,
+.usagePanel :focus-visible {
+  outline: 3px solid #0f7063;
+  outline-offset: 2px;
+}
+@media (max-width: 365px) {
+  .usageTrigger.usageTrigger {
+    min-width: 38px;
+  }
+}

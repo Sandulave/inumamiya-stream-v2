@@ -1,11 +1,14 @@
-"use client";
+'use client';
+import { feature } from '@/lib/audience';
 
 import { KeyboardEvent, ReactNode, useEffect, useRef, useState } from 'react';
-import { Clapperboard, Film, Gamepad2, Link2, Monitor, Send, ChartNoAxesCombined } from 'lucide-react';
+import { Search, Clapperboard, Film, Gamepad2, Link2, Monitor, Send } from 'lucide-react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { games, pcSpecs, profileLinks, qrLinks } from '../../data/streamerData';
 import FeedbackBoard from './FeedbackBoard';
+import ArchiveEntry from './ArchiveEntry';
+import listStyles from './archive-list.module.css';
 
 type TwitchClip = {
   id: string;
@@ -35,7 +38,7 @@ type Props = {
   initialVideoCursor?: string;
   selectedVideoId?: string | null;
   selectedClipId?: string | null;
-  onSelectArchive?: (videoId: string, title: string) => void;
+  onSelectArchive?: (videoId: string, title: string, poster?: string) => void;
   onSelectClip?: (clipId: string, title: string) => void;
 };
 
@@ -410,7 +413,7 @@ function SortControl({
           className={`sortButton ${value === 'latest' ? 'active' : ''}`}
           aria-pressed={value === 'latest'}
           disabled={isLoading}
-          onClick={() => onChange('latest')}
+          data-usage="order" onClick={() => onChange('latest')}
         >
           最新
         </button>
@@ -419,7 +422,7 @@ function SortControl({
           className={`sortButton ${value === 'views' ? 'active' : ''}`}
           aria-pressed={value === 'views'}
           disabled={isLoading}
-          onClick={() => onChange('views')}
+          data-usage="order" onClick={() => onChange('views')}
         >
           再生数
         </button>
@@ -442,8 +445,8 @@ export default function TabPanel({
     return (
       <label className="findTitle">
         <input type="search" value={queries[kind]} aria-label="読み込み済みのタイトルを検索"
-          placeholder="読み込んだタイトルを検索"
-          onChange={event => setQueries({ ...queries, [kind]: event.target.value })} />
+          placeholder="タイトルで絞り込み"
+          onChange={event => {if(!queries[kind].trim()&&event.target.value.trim())feature('search');setQueries({ ...queries, [kind]: event.target.value });}} />
         {queries[kind] && <span role="status">{total}件中 {results}件</span>}
       </label>
     );
@@ -455,15 +458,10 @@ export default function TabPanel({
   const archives = useTwitchList('videos', login, videos, initialVideoCursor);
 
   function activateTab(tab: TabId) {
+    if(tab==='archive')feature('archiveList');
     setActiveTab(tab);
     if (tab === 'clips' && clips.status === 'idle') clips.loadNext();
     if (tab === 'feedback') setFeedbackOpened(true);
-  }
-
-  function formatVideoThumbnail(url: string) {
-    return (url || '')
-      .replace(/%?\{width\}/g, '640')
-      .replace(/%?\{height\}/g, '360');
   }
 
   function matches(title: string, query: string) {
@@ -510,19 +508,6 @@ export default function TabPanel({
     }).format(date);
   }
 
-  function formatDuration(duration: string) {
-    const hoursMatch = duration.match(/(\d+)h/);
-    const minutesMatch = duration.match(/(\d+)m/);
-    const hours = hoursMatch ? Number(hoursMatch[1]) : 0;
-    const minutes = minutesMatch ? Number(minutesMatch[1]) : 0;
-
-    if (hours > 0) {
-      return `${hours}時間${minutes}分`;
-    }
-
-    return minutes ? `${minutes}分` : `${duration.match(/(\d+)s/)?.[1] ?? 0}秒`;
-  }
-
   function onTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     if (event.altKey || event.metaKey || event.ctrlKey || event.nativeEvent.isComposing) return;
 
@@ -557,11 +542,14 @@ export default function TabPanel({
       .filter(item => matches(item.title, queries.archive));
 
     return (
-      <section className="archiveSection">
+      <section className={`archiveSection ${listStyles.section}`}>
         <div className="panelTopBar">
           <div>
             <h2 className="panelTitle">アーカイブ</h2>
           </div>
+          <Link className="archiveLibraryLink" prefetch={false} href={'/archives/search'+(queries.archive.trim()?'?q='+encodeURIComponent(queries.archive.trim().slice(0,100)):'')}>
+            <Search aria-hidden size={17}/><span className={listStyles.searchWide}>配信をまたいで探す</span><span className={listStyles.searchCompact}>話題で探す</span>
+          </Link>
           {search('archive', displayedVideos.length, archives.items.length)}
           <SortControl
             label="アーカイブの並び順"
@@ -570,72 +558,19 @@ export default function TabPanel({
             isLoading={archives.status === 'loading'}
           />
         </div>
-        <div className="archiveGrid">
-          {displayedVideos.map((video) => {
-            const isPlaying = selectedVideoId === video.id;
-            const canPlay = Boolean(onSelectArchive);
-            const archiveHref = `/archives/${encodeURIComponent(video.id)}`;
-            const highlightsHref = `${archiveHref}?view=highlights`;
-
-            return (
-              <article
-                key={video.id}
-                className={`archiveCardWrapper playableCard ${canPlay ? 'canPlay' : 'isDisabled'} ${isPlaying ? 'isPlaying' : ''}`}
-              >
-                <div className="archiveCard">
-                  <button
-                    type="button"
-                    className="archiveThumbnailLink"
-                    aria-label={`${video.title} を見る`}
-                    disabled={!canPlay}
-                    onClick={() => onSelectArchive?.(video.id, video.title)}
-                  >
-                    <VideoThumbnail
-                      key={video.thumbnail_url}
-                      src={formatVideoThumbnail(video.thumbnail_url)}
-                      alt={video.title}
-                      sizes="(max-width: 600px) 36vw, 400px"
-                    />
-                  </button>
-                  <div className="clipInfo">
-                    <button
-                      type="button"
-                      className="clipTitle archiveTitleLink"
-                      disabled={!canPlay}
-                      onClick={() => onSelectArchive?.(video.id, video.title)}
-                    >
-                      {video.title}
-                    </button>
-                    <p className="clipMeta">{formatVideoDate(video.published_at)} ・ {formatDuration(video.duration)} ・ {video.view_count.toLocaleString('ja-JP')} 回</p>
-                  </div>
-                </div>
-                <div className="archiveActions">
-                  {isPlaying ? (
-                    <span className="playingBadge">選択中</span>
-                  ) : null}
-                  <button
-                    type="button"
-                    className="highlightExploreLink archiveWatchLink"
-                    disabled={!canPlay}
-                    onClick={() => onSelectArchive?.(video.id, video.title)}
-                  >
-                    <span aria-hidden="true">▶</span>
-                    見る
-                  </button>
-                  <Link
-                    href={highlightsHref}
-                    prefetch={false}
-                    className="highlightExploreLink archiveHighlightLink"
-                    onClick={(event) => event.stopPropagation()}
-                    onKeyDown={(event) => event.stopPropagation()}
-                  >
-                    <ChartNoAxesCombined size={16} aria-hidden="true" />
-                    見どころ探索
-                  </Link>
-                </div>
-              </article>
-            );
-          })}
+        <div className={`archiveGrid ${listStyles.grid}`}>
+          {displayedVideos.map((video) => (
+            <ArchiveEntry key={video.id} video={video} date={formatVideoDate(video.published_at)}
+              selected={selectedVideoId===video.id} onSelect={onSelectArchive} />
+          ))}
+          {!displayedVideos.length && archives.items.length ? (
+            <p className={listStyles.noMatches}>
+              表示中のタイトルに一致する配信はありません。
+              <Link prefetch={false} href={'/archives/search?q='+encodeURIComponent(queries.archive.trim().slice(0,100))}>
+                見どころも含めて検索
+              </Link>
+            </p>
+          ) : null}
           <LoadMoreFooter label="アーカイブ" {...archives.footer} />
         </div>
       </section>

@@ -1,18 +1,49 @@
-"use client";
+'use client';
+
+import { feature, sceneAction, sceneAttributes } from '@/lib/audience';
+import type { Origin } from '@audience/audience-contract';
 
 import Image from 'next/image';
-import { useRouter } from 'next/navigation';
+import Link from 'next/link';
+import { useRouter, useSearchParams } from 'next/navigation';
+import {
+  Bookmark,
+  Check,
+  ChevronDown,
+  Link2,
+  X,
+  Info,
+  ListVideo,
+  ListFilter,
+  Play,
+  Radio,
+  Search,
+  ChartNoAxesCombined,
+} from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import {
-  HighlightChapter,
-  HighlightChaptersResponse,
-  HighlightFilters,
-  HighlightMoment,
-  HighlightMomentsResponse,
-  HighlightSort,
-  HighlightTimelinePoint,
-  HighlightTimelineResponse,
+  highlightKinds,
+  type AnalysisStatus,
+  type HighlightChapter,
+  type HighlightChaptersResponse,
+  type HighlightFilters,
+  type HighlightMoment,
+  type HighlightMomentsResponse,
+  type HighlightSort,
+  type HighlightTimelineResponse,
+  type HighlightClip,
 } from '../../../highlights/types';
+import {
+  clockTime,
+  playbackStart,
+  hasTopic,
+  statusLabel,
+  byStory,
+} from '../../../highlights/presentation';
+import { type PlaybackClock, useMarks, usePlayingMoment, usePlayhead } from '../playback';
+import SceneDeck from './SceneDeck';
+import SignalTimeline, { CurrentTime } from './SignalTimeline';
+import styles from '../archive.module.css';
 
 type Props = {
   vodId: string;
@@ -23,24 +54,36 @@ type Props = {
   chaptersResponse: HighlightChaptersResponse | null;
   selectedMomentSeconds?: number;
   shareFeedbackMomentSeconds?: number | null;
-  onSelectMoment: (moment: HighlightMoment) => void;
+  clock: PlaybackClock;
+  analysisStatus?: AnalysisStatus | null;
+  manualLink: string;
+  openList?: (after: () => void) => void;
+  onSelectMoment: (moment: HighlightMoment, origin?: Origin) => void;
   onSeek: (timestampSeconds: number) => void;
   onShareMoment: (moment: HighlightMoment) => void;
 };
 
-const sortOptions: { value: HighlightSort; label: string }[] = [
+type ReadingOrder = HighlightSort | 'story';
+const sortOptions: { value: ReadingOrder; label: string }[] = [
+  { value: 'story', label: '話題優先' },
+  { value: 'recommended', label: 'おすすめ順' },
   { value: 'timestamp', label: '時間順' },
   { value: 'audio', label: '音が強い順' },
-  { value: 'chat', label: 'チャットが強い順' },
-  { value: 'clips', label: 'Clipが多い順' },
+  { value: 'chat', label: 'チャット順' },
+  { value: 'clips', label: 'クリップ順' },
 ];
 
+function readingOrder(requested: string | null, topics: boolean, fallback: HighlightSort): ReadingOrder {
+  const order = sortOptions.find((o) => o.value === requested && (topics || o.value !== 'story'));
+  return order?.value ?? (topics ? 'story' : fallback);
+}
 const starFilterOptions = [0, 1, 2, 3, 4, 5];
 function Stars({ value, label }: { value: number; label: string }) {
   const safeValue = Math.min(Math.max(Math.floor(value), 0), 5);
 
   return (
     <span
+      role="img"
       className={`starRating ${safeValue === 0 ? 'isQuiet' : ''}`}
       aria-label={`${label}: ${safeValue} / 5`}
     >
@@ -76,9 +119,7 @@ function formatTimestamp(seconds: number) {
   const paddedMinutes = hours > 0 ? String(minutes).padStart(2, '0') : String(minutes);
   const paddedSeconds = String(remainingSeconds).padStart(2, '0');
 
-  return hours > 0
-    ? `${hours}:${paddedMinutes}:${paddedSeconds}`
-    : `${minutes}:${paddedSeconds}`;
+  return hours > 0 ? `${hours}:${paddedMinutes}:${paddedSeconds}` : `${minutes}:${paddedSeconds}`;
 }
 
 function formatChapterDuration(seconds: number) {
@@ -86,6 +127,7 @@ function formatChapterDuration(seconds: number) {
   const hours = Math.floor(safeSeconds / 3600);
   const minutes = Math.floor((safeSeconds % 3600) / 60);
 
+  if (!hours && !minutes) return formatDuration(safeSeconds);
   if (hours > 0) {
     return `${hours}時間${minutes}分`;
   }
@@ -99,799 +141,1054 @@ function resolveThumbnailUrl(thumbnailUrl: string) {
   const generatedThumbnail = thumbnailUrl.match(
     /^(?:https?:\/\/[^/]+)?(\/highlights\/vods\/\d+\/thumbnails\/\d+)(?:\?.*)?$/,
   );
-  return generatedThumbnail?.[1] ?? thumbnailUrl;
+  return generatedThumbnail?.[1] ?? null;
 }
 
-function buildAreaPath(
-  points: HighlightTimelinePoint[],
-  durationSeconds: number,
-  getValue: (point: HighlightTimelinePoint) => number,
-  startSeconds = 0,
-  endSeconds = durationSeconds,
-) {
-  const rangeSeconds = endSeconds - startSeconds;
-
-  if (points.length === 0 || durationSeconds <= 0 || rangeSeconds <= 0) {
-    return '';
-  }
-
-  const top = 8;
-  const bottom = 92;
-  const visiblePoints = points.filter(
-    (point) =>
-      point.timestampSeconds >= startSeconds &&
-      point.timestampSeconds <= endSeconds,
-  );
-
-  if (visiblePoints.length === 0) {
-    return '';
-  }
-
-  const commands = visiblePoints.map((point, index) => {
-    const x = ((point.timestampSeconds - startSeconds) / rangeSeconds) * 100;
-    const y = bottom - (Math.max(0, Math.min(100, getValue(point))) / 100) * (bottom - top);
-
-    return `${index === 0 ? 'M' : 'L'} ${x.toFixed(3)} ${y.toFixed(3)}`;
-  });
-  const lastX =
-    (((visiblePoints.at(-1)?.timestampSeconds ?? endSeconds) - startSeconds) /
-      rangeSeconds) *
-    100;
-  const firstX =
-    ((visiblePoints[0].timestampSeconds - startSeconds) / rangeSeconds) * 100;
-
-  return `${commands.join(' ')} L ${lastX.toFixed(3)} 96 L ${firstX.toFixed(3)} 96 Z`;
+function chapterLabel(c: HighlightChapter) {
+  return c.categoryName === 'Just Chatting' ? '雑談' : c.categoryName || c.gameName || 'カテゴリなし';
 }
-
-function TimelineGraph({
-  title,
-  tone,
-  points,
-  durationSeconds,
-  selectedMomentSeconds,
-  getValue,
-  getPeakTimestamp,
-  renderTooltip,
-  onSeek,
-}: {
-  title: string;
-  tone: 'audio' | 'chat';
-  points: HighlightTimelinePoint[];
-  durationSeconds: number;
-  selectedMomentSeconds?: number;
-  getValue: (point: HighlightTimelinePoint) => number;
-  getPeakTimestamp: (point: HighlightTimelinePoint) => number;
-  renderTooltip: (point: HighlightTimelinePoint) => string;
-  onSeek: (timestampSeconds: number) => void;
-}) {
-  const [hovered, setHovered] = useState<HighlightTimelinePoint | null>(null);
-  const [focusCenterSeconds, setFocusCenterSeconds] = useState<number | null>(
-    null,
-  );
-  const [previewCenterSeconds, setPreviewCenterSeconds] = useState<
-    number | null
-  >(null);
-  const [isMainSelecting, setIsMainSelecting] = useState(false);
-  const path = buildAreaPath(points, durationSeconds, getValue);
-  const lensCenterSeconds = focusCenterSeconds ?? previewCenterSeconds;
-  const selectedX =
-    selectedMomentSeconds !== undefined && durationSeconds > 0
-      ? (selectedMomentSeconds / durationSeconds) * 100
-      : null;
-  const focusWindowSeconds = Math.max(
-    90,
-    Math.min(360, durationSeconds * 0.035),
-  );
-  const focusStartSeconds =
-    lensCenterSeconds === null
-      ? 0
-      : Math.max(0, lensCenterSeconds - focusWindowSeconds / 2);
-  const focusEndSeconds =
-    lensCenterSeconds === null
-      ? 0
-      : Math.min(durationSeconds, focusStartSeconds + focusWindowSeconds);
-  const normalizedFocusStartSeconds =
-    lensCenterSeconds === null
-      ? 0
-      : Math.max(0, focusEndSeconds - focusWindowSeconds);
-  const lensPath =
-    lensCenterSeconds === null
-      ? ''
-      : buildAreaPath(
-          points,
-          durationSeconds,
-          getValue,
-          normalizedFocusStartSeconds,
-          focusEndSeconds,
-        );
-  const hoveredTimestamp =
-    hovered === null ? null : getPeakTimestamp(hovered);
-  const hoveredLensX =
-    hoveredTimestamp !== null && focusEndSeconds > normalizedFocusStartSeconds
-      ? ((hoveredTimestamp - normalizedFocusStartSeconds) /
-          (focusEndSeconds - normalizedFocusStartSeconds)) *
-        100
-      : null;
-  const focusRangeX =
-    lensCenterSeconds === null || durationSeconds <= 0
-      ? null
-      : {
-          start: (normalizedFocusStartSeconds / durationSeconds) * 100,
-          width:
-            ((focusEndSeconds - normalizedFocusStartSeconds) / durationSeconds) *
-            100,
-        };
-
-  function pickPoint(
-    clientX: number,
-    currentTarget: SVGSVGElement,
-    startSeconds = 0,
-    endSeconds = durationSeconds,
-  ) {
-    const ratio = getPointerRatio(clientX, currentTarget);
-    const timestamp = startSeconds + ratio * (endSeconds - startSeconds);
-
-    return points.reduce((closest, point) =>
-      Math.abs(point.timestampSeconds - timestamp) <
-      Math.abs(closest.timestampSeconds - timestamp)
-        ? point
-        : closest,
-    );
-  }
-
-  function getPointerRatio(clientX: number, currentTarget: SVGSVGElement) {
-    const rect = currentTarget.getBoundingClientRect();
-
-    return Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-  }
-
-  function updateMainSelection(
-    clientX: number,
-    currentTarget: SVGSVGElement,
-  ) {
-    const point = pickPoint(clientX, currentTarget);
-
-    setHovered(point);
-    setFocusCenterSeconds(point.timestampSeconds);
-  }
-
-  return (
-    <div
-      className={`timelineGraph timelineGraph-${tone}`}
-      onPointerLeave={(event) => {
-        // Touch pointers leave after lift-off; retain the range for the next tap.
-        if (event.pointerType === 'touch') return;
-        setHovered(null);
-        setFocusCenterSeconds(null);
-        setPreviewCenterSeconds(null);
-        setIsMainSelecting(false);
-      }}
-    >
-      <div className="timelineGraphTop">
-        <h3>{title}</h3>
-        {hovered ? (
-          <span className="timelineTooltip">{renderTooltip(hovered)}</span>
-        ) : null}
-      </div>
-      <p className="timelineGuide">
-        上のバーをドラッグして範囲を選び、下の拡大バーをクリックして再生位置を合わせます。左右キーで選び、Enterで再生できます。
-      </p>
-      <svg
-        viewBox="0 0 100 100"
-        role="slider"
-        tabIndex={0}
-        aria-label={title}
-        aria-valuemin={0}
-        aria-valuemax={durationSeconds}
-        aria-valuenow={hoveredTimestamp ?? selectedMomentSeconds ?? 0}
-        aria-valuetext={formatTimestamp(hoveredTimestamp ?? selectedMomentSeconds ?? 0)}
-        onKeyDown={event => {
-          if (!points.length || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
-          const current = hoveredTimestamp ?? selectedMomentSeconds ?? 0;
-          const index = points.findIndex(point => getPeakTimestamp(point) >= current);
-          const position = index < 0 ? points.length - 1 : index;
-          let next = position;
-          switch (event.key) {
-            case 'ArrowLeft': case 'ArrowDown': next--; break;
-            case 'ArrowRight': case 'ArrowUp': next++; break;
-            case 'Home': next = 0; break;
-            case 'End': next = points.length - 1; break;
-            case 'Enter': case ' ': onSeek(getPeakTimestamp(points[position])); break;
-            default: return;
-          }
-          event.preventDefault();
-          const point = points[Math.max(0, Math.min(next, points.length - 1))];
-          setHovered(point);
-          setFocusCenterSeconds(point.timestampSeconds);
-        }}
-        preserveAspectRatio="none"
-        onPointerMove={(event) => {
-          const point = pickPoint(event.clientX, event.currentTarget);
-          setHovered(point);
-
-          if (isMainSelecting) {
-            setFocusCenterSeconds(point.timestampSeconds);
-            setPreviewCenterSeconds(null);
-          } else if (focusCenterSeconds === null) {
-            setPreviewCenterSeconds(point.timestampSeconds);
-          }
-        }}
-        onPointerDown={(event) => {
-          event.currentTarget.setPointerCapture(event.pointerId);
-          setIsMainSelecting(true);
-          setPreviewCenterSeconds(null);
-          updateMainSelection(event.clientX, event.currentTarget);
-        }}
-        onPointerUp={(event) => {
-          setIsMainSelecting(false);
-          event.currentTarget.releasePointerCapture(event.pointerId);
-        }}
-        onPointerCancel={() => {
-          setIsMainSelecting(false);
-        }}
-      >
-        <path className="timelineGridLine" d="M 0 50 L 100 50" />
-        {focusRangeX ? (
-          <rect
-            className="timelineFocusRange"
-            x={focusRangeX.start}
-            y="4"
-            width={focusRangeX.width}
-            height="92"
-            rx="1.8"
-          />
-        ) : null}
-        <path className="timelineArea" d={path} />
-        {selectedX !== null ? (
-          <line
-            className="timelineSelectedMarker"
-            x1={selectedX}
-            x2={selectedX}
-            y1="4"
-            y2="96"
-          />
-        ) : null}
-      </svg>
-      <div
-        className={`timelineLens ${lensCenterSeconds !== null ? 'isActive' : ''}`}
-      >
-        <svg
-          viewBox="0 0 100 100"
-          role="img"
-          aria-label={`${title} zoom`}
-          preserveAspectRatio="none"
-          onPointerMove={(event) => {
-            if (lensCenterSeconds === null) {
-              return;
-            }
-
-            const point = pickPoint(
-              event.clientX,
-              event.currentTarget,
-              normalizedFocusStartSeconds,
-              focusEndSeconds,
-            );
-            setHovered(point);
-            if (focusCenterSeconds === null) {
-              setFocusCenterSeconds(lensCenterSeconds);
-              setPreviewCenterSeconds(null);
-            }
-          }}
-          onClick={(event) => {
-            if (lensCenterSeconds === null) {
-              return;
-            }
-
-            const point = pickPoint(
-              event.clientX,
-              event.currentTarget,
-              normalizedFocusStartSeconds,
-              focusEndSeconds,
-            );
-            onSeek(getPeakTimestamp(point));
-          }}
-        >
-          <path className="timelineGridLine" d="M 0 50 L 100 50" />
-          <path className="timelineArea" d={lensPath} />
-          {hoveredLensX !== null ? (
-            <line
-              className="timelineLensMarker"
-              x1={hoveredLensX}
-              x2={hoveredLensX}
-              y1="4"
-              y2="96"
-            />
-          ) : null}
-        </svg>
-        <div className="timelineAxis timelineLensAxis">
-          <span>{formatTimestamp(normalizedFocusStartSeconds)}</span>
-          <span>{formatTimestamp(focusEndSeconds)}</span>
-        </div>
-      </div>
-      <div className="timelineAxis">
-        <span>0:00</span>
-        <span>{formatTimestamp(durationSeconds)}</span>
-      </div>
-    </div>
-  );
+function inChapter(m: HighlightMoment, c: HighlightChapter) {
+  return c.startSeconds <= m.timestampSeconds && m.timestampSeconds < c.endSeconds;
 }
-
 function ChapterStrip({
   chapters,
   durationSeconds,
+  clock,
   onSeek,
 }: {
   chapters: HighlightChapter[];
   durationSeconds: number;
-  onSeek: (timestampSeconds: number) => void;
+  clock: PlaybackClock;
+  onSeek: (t: number) => void;
 }) {
-  if (chapters.length === 0 || durationSeconds <= 0) {
-    return null;
-  }
-
+  const at = usePlayhead(clock) ?? 0;
+  if (!chapters.length || durationSeconds <= 0) return null;
+  const current = chapters.find((c) => at >= c.startSeconds && at < c.endSeconds);
+  const row = (c: HighlightChapter) => (
+    <button
+      key={c.startSeconds + '-' + c.endSeconds}
+      type="button"
+      className={styles.chapterRow}
+      data-usage="chapter"
+      onClick={() => onSeek(c.startSeconds)}
+      aria-current={current === c ? 'time' : undefined}
+      aria-label={chapterLabel(c) + ' ' + formatTimestamp(c.startSeconds) + 'から再生'}
+    >
+      <Play size={13} fill="currentColor" aria-hidden />
+      <span>{formatTimestamp(c.startSeconds)}</span>
+      <strong>{chapterLabel(c)}</strong>
+      <small>{formatChapterDuration(c.durationSeconds)}</small>
+    </button>
+  );
+  if (chapters.length === 1)
+    return (
+      <div className={styles.chapterSolo} role="group" aria-label="チャプター">
+        {row(chapters[0])}
+      </div>
+    );
   return (
-    <div className="chapterStrip">
-      <div className="chapterStripTop">
-        <h3>ゲーム / カテゴリ</h3>
+    <details className={styles.chapters} suppressHydrationWarning>
+      <summary>
+        <ListVideo aria-hidden size={18} />
+        チャプター {chapters.length}件<span>{current ? chapterLabel(current) : '一覧を開く'}</span>
+        <ChevronDown aria-hidden size={16} />
+      </summary>
+      <div role="group" aria-label="チャプター">
+        {chapters.map(row)}
       </div>
-      <div className="chapterTrack" role="list">
-        {chapters.map((chapter) => {
-          const startPercent = Math.max(
-            0,
-            Math.min(100, (chapter.startSeconds / durationSeconds) * 100),
-          );
-          const widthPercent = Math.max(
-            0.2,
-            Math.min(
-              100 - startPercent,
-              (chapter.durationSeconds / durationSeconds) * 100,
-            ),
-          );
-          const label = chapter.categoryName;
-          const title = `${label} ${formatTimestamp(
-            chapter.startSeconds,
-          )} - ${formatTimestamp(chapter.endSeconds)} (${formatChapterDuration(
-            chapter.durationSeconds,
-          )})`;
+    </details>
+  );
+}
 
-          return (
-            <button
-              key={`${chapter.startSeconds}-${chapter.endSeconds}-${label}`}
-              type="button"
-              className="chapterSegment"
-              style={{
-                left: `${startPercent}%`,
-                width: `${widthPercent}%`,
-              }}
-              title={title}
-              aria-label={`${label} ${formatTimestamp(chapter.startSeconds)}から再生`}
-              role="listitem"
-              onClick={() => onSeek(chapter.startSeconds)}
-            >
-              <span>{label}</span>
-            </button>
-          );
-        })}
+const sourceNames = {
+  audio: '音',
+  chat: 'チャット',
+  transcript: '音声認識',
+  chapter: 'カテゴリ',
+  chatTopic: '話題が一致したコメント',
+};
+
+function clipTarget(url: string) {
+  return /^https:\/\/(?:clips\.twitch\.tv\/[\w-]+|(?:www\.)?twitch\.tv\/[\w-]+\/clip\/[\w-]+)(?:\?.*)?$/.test(
+    url,
+  )
+    ? url
+    : undefined;
+}
+function Community({ clips, onSeek }: { clips: HighlightClip[]; onSeek: (seconds: number) => void }) {
+  if (!clips.length) return null;
+  return (
+    // The browser owns the native open state, including taps before hydration.
+    <details className={styles.community} suppressHydrationWarning>
+      <summary aria-label={'みんなのクリップ（' + clips.length + '）'}>
+        <Play size={12} aria-hidden fill="currentColor" /> <span>クリップ</span> {clips.length}
+      </summary>
+      <p>視聴者が切り抜いたところから再生します。</p>
+      {clips.map((clip) => (
+        <div key={clip.id}>
+          <a
+            href={'?view=highlights&t=' + Math.max(0, Math.floor(clip.vodOffset))}
+            onClick={(event) => {
+              if (
+                event.defaultPrevented ||
+                event.button !== 0 ||
+                event.metaKey ||
+                event.ctrlKey ||
+                event.shiftKey ||
+                event.altKey
+              )
+                return;
+              event.preventDefault();
+              onSeek(clip.vodOffset);
+            }}
+          >
+            <Play size={14} fill="currentColor" aria-hidden />
+            <span>
+              {clockTime(clip.vodOffset)}　{clip.title}
+            </span>
+          </a>
+          {clipTarget(clip.url) ? (
+            <a href={clip.url} target="_blank" rel="noopener noreferrer">
+              クリップを開く
+            </a>
+          ) : null}
+        </div>
+      ))}
+    </details>
+  );
+}
+
+function compareMoments(sort: ReadingOrder) {
+  if (sort === 'story') return byStory;
+  const value = (m: HighlightMoment) => {
+    switch (sort) {
+      case 'audio':
+        return m.audioScore;
+      case 'chat':
+        return m.chatScore;
+      case 'clips':
+        return m.clipCount;
+      case 'recommended':
+        return m.rankScore ?? Math.max(m.audioScore, m.chatScore);
+      default:
+        return 0;
+    }
+  };
+  return (a: HighlightMoment, b: HighlightMoment) =>
+    value(b) - value(a) || a.timestampSeconds - b.timestampSeconds;
+}
+
+function normalize(value: string) {
+  return value
+    .normalize('NFKC')
+    .toLocaleLowerCase('ja')
+    .replace(/[ァ-ヶ]/gu, (c) => String.fromCharCode(c.charCodeAt(0) - 96))
+    .replace(/\s+/g, '');
+}
+
+function SceneTitle({ title }: { title: string }) {
+  // Prefer a Japanese clause boundary when the thumbnail leaves just
+  // enough room for the first phrase. Each phrase can still wrap at zoom.
+  const parts = title.split(/(?<=、)|(?<=[！？])(?=\s)/u);
+  return (
+    <h3>
+      {parts.length > 1
+        ? parts.map((part, i) => (
+            <span key={i} className={styles.phrase}>
+              {part}
+            </span>
+          ))
+        : title}
+    </h3>
+  );
+}
+
+function summaryText(m: HighlightMoment) {
+  if (m.story || m.wording === 'editor') return m.description;
+  if (
+    !m.description ||
+    /推定|認識|読み上げ|\d+人|音声分類|秒間|秒後|スコア|声の特徴/.test(m.description)
+  )
+    return null;
+  return m.description;
+}
+
+function viewerReason(m: HighlightMoment) {
+  if (m.story) return m.story.reason;
+  if (m.origin === 'conversation') return '同じ話題が続くところを、前の発言から聞けます。';
+  if (m.origin === 'acoustic') return '周りの音とは違う響きが聞こえます。';
+  if (m.reasons?.includes('delayedResponse')) return '声のあと、少し遅れてチャットが動きます。';
+  if (m.reasons?.includes('manyParticipants'))
+    return '短い間に、いろいろな人のコメントが集まっています。';
+  if (m.reasons?.includes('pitchChange')) return '前後に比べて声の高さが変わるところです。';
+  return m.evidence === 'multiple' ? '音の変化とチャットの反応が近いところです。' : null;
+}
+
+function Evidence({
+  moment: m,
+  status,
+  onSeek,
+}: {
+  moment: HighlightMoment;
+  status?: AnalysisStatus | null;
+  onSeek: (t: number) => void;
+}) {
+  const story = m.story;
+  const reason = viewerReason(m);
+  const landmarks = [
+    ...(story?.evidence ?? []).map((e) => ({
+      label: e.label
+        ? (e.source === 'speech' ? '声' : 'チャット') + '・' + e.label
+        : e.source === 'speech'
+          ? '話し声'
+          : 'コメント',
+      at: e.seconds,
+    })),
+    ...(m.evidenceTimes ?? [])
+      .filter((e) => !story || e.source === 'audio' || e.source === 'chat')
+      .map((e) => ({ label: sourceNames[e.source], at: e.seconds })),
+  ]
+    .filter(
+      (e, i, list) =>
+        e.at >= playbackStart(m) &&
+        e.at < (m.endSeconds ?? Infinity) &&
+        list.findIndex((q) => q.label === e.label && Math.floor(q.at) === Math.floor(e.at)) === i,
+    )
+    .sort((a, b) => a.at - b.at);
+  return (
+    <details
+      className={styles.evidence}
+      suppressHydrationWarning
+      onToggle={(e) => {
+        if (e.currentTarget.open) feature('details');
+      }}
+    >
+      <summary>
+        <Info size={15} aria-hidden />
+        {reason && summaryText(m) ? '選んだ理由' : '解析情報'}
+        <ChevronDown aria-hidden size={14} />
+      </summary>
+      <div className={styles.facts}>
+        {reason && summaryText(m) ? (
+          <p>
+            <strong>選んだ理由</strong>　{reason}
+          </p>
+        ) : null}
+        {m.origin === 'acoustic' ? (
+          <p>
+            声に似た音を拾っています。誰の声かは特定できません。ゲーム音や読み上げを含む場合もあります。
+          </p>
+        ) : story?.kind === 'exchange' || story?.kind === 'speech' || m.wording === 'transcript' ? (
+          <p>発言の一部を自動で文字にしています。聞き違いやコメントの読み上げを含む場合があります。</p>
+        ) : story?.kind === 'chat' ? (
+          <p>チャットに出た話題です。配信者の発言や画面上の出来事までは分かりません。</p>
+        ) : m.evidence === 'tentative' ? (
+          <p>手がかりが少ないため、参考として載せています。</p>
+        ) : null}
+        {m.origin === 'conversation' ? (
+          <p>周辺の複数の発言を照合した候補です。読み上げを含む場合があります。</p>
+        ) : null}
+        {m.voiceWindow && status?.audio !== false ? (
+          <p>
+            ピークを含む{m.voiceWindow.window}秒間のうち、約{m.voiceWindow.nearby}
+            秒に声の特徴があります。
+          </p>
+        ) : null}
+        {!story && m.wording !== 'editor' && m.description && !summaryText(m) ? (
+          <p>{m.description}</p>
+        ) : null}
+        {m.origin ? null : (
+          <div className={'momentSignals ' + styles.signals}>
+            {status?.audio !== false ? (
+              <div className="momentSignal">
+                <span aria-hidden>音の変化</span>
+                <Stars value={m.audioStars} label="音の変化" />
+              </div>
+            ) : null}
+            {status?.chat !== false ? (
+              <div className="momentSignal">
+                <span aria-hidden>チャット</span>
+                <Stars value={m.chatStars} label="チャット反応" />
+              </div>
+            ) : null}
+            {m.participantCount != null && m.participantCount > 0 && status?.chat !== false ? (
+              <p>反応の多い10秒間に{m.participantCount}人がコメント</p>
+            ) : null}
+          </div>
+        )}
+        {landmarks.length ? (
+          <div className={styles.stamps} role="group" aria-label="この場面の手がかりから再生">
+            {landmarks.map(({ label, at }) => (
+              <button type="button" key={label + at} onClick={() => onSeek(at)}>
+                <Play size={11} fill="currentColor" aria-hidden />
+                {label} {formatTimestamp(at)}
+              </button>
+            ))}
+          </div>
+        ) : null}
       </div>
-      <div className="timelineAxis">
-        <span>0:00</span>
-        <span>{formatTimestamp(durationSeconds)}</span>
-      </div>
-    </div>
+    </details>
   );
 }
 
 export default function HighlightsExplorer({
   vodId,
   filters,
+  clock,
   resultStatus,
   momentsResponse,
   timelineResponse,
   chaptersResponse,
   selectedMomentSeconds,
+  analysisStatus,
+  manualLink,
   shareFeedbackMomentSeconds,
+  openList,
   onSelectMoment,
   onSeek,
   onShareMoment,
 }: Props) {
+  const query = useSearchParams();
+  const marks = useMarks(vodId);
   const router = useRouter();
-  const [isPending, startTransition] = useTransition();
-  const [isInfoOpen, setIsInfoOpen] = useState(false);
-  const infoPopoverRef = useRef<HTMLDivElement>(null);
+  const [checkingClips, checkClips] = useTransition();
+  const clipStatus = momentsResponse?.clipStatus;
+  const missingClips = clipStatus === 'unavailable' || clipStatus === 'pending';
+  const retried = useRef('');
+  useEffect(() => {
+    if (clipStatus !== 'pending' || retried.current === vodId) return;
+    const timer = window.setTimeout(() => {
+      retried.current = vodId;
+      router.refresh();
+    }, 4000);
+    return () => window.clearTimeout(timer);
+  }, [clipStatus, router, vodId]);
   const selectedCardRef = useRef<HTMLElement | null>(null);
-  const moments = useMemo(
-    () => momentsResponse?.moments ?? [],
-    [momentsResponse],
+  const all = useMemo(() => momentsResponse?.moments ?? [], [momentsResponse]);
+  const chapters = useMemo(() => chaptersResponse?.chapters ?? [], [chaptersResponse]);
+  const chapter =
+    chapters.length > 1
+      ? chapters.find((c) => String(c.startSeconds) === query.get('chapter'))
+      : undefined;
+  const playingMoment = usePlayingMoment(clock, all);
+  const [showFilters, setShowFilters] = useState(false);
+  const [searching, setSearching] = useState(false);
+  const [phrase, setPhrase] = useState('');
+  const localSearch = useRef<HTMLInputElement>(null);
+  const searchToggle = useRef<HTMLButtonElement>(null);
+  const normalized = normalize(phrase);
+  function toggleSearch() {
+    if (searching) {
+      setPhrase('');
+      setSearching(false);
+      searchToggle.current?.focus({ preventScroll: true });
+    } else {
+      setSearching(true);
+      requestAnimationFrame(() => localSearch.current?.focus({ preventScroll: true }));
+    }
+  }
+  const topics = all.filter(hasTopic).length;
+  const sounds = all.filter((m) => m.origin === 'acoustic').length;
+  const type =
+    topics && query.get('type') === 'topic'
+      ? 'topic'
+      : sounds && query.get('type') === 'acoustic'
+        ? 'acoustic'
+        : (Object.keys(highlightKinds).find((key) => key === query.get('type')) ?? '');
+  const saved = query.get('saved') === '1';
+  const unwatched = query.get('unwatched') === '1';
+  const canOrderByStory = topics > 0 && all.findIndex((m) => !!m.story) >= 0;
+  const orders = sortOptions.filter((o) => o.value !== 'story' || canOrderByStory);
+  const requestedOrder = query.get('sort');
+  const minAudio =
+    starFilterOptions.find((n) => String(n) === query.get('minAudioStars')) ?? filters.minAudioStars;
+  const minChat =
+    starFilterOptions.find((n) => String(n) === query.get('minChatStars')) ?? filters.minChatStars;
+  const clipsOnly = !missingClips && (query.get('hasClips') ?? String(filters.hasClips)) === 'true';
+  const { moments, sort, selectedSort } = useMemo(() => {
+    const selectedSort = readingOrder(requestedOrder, canOrderByStory, filters.sort);
+    const sort = missingClips && selectedSort === 'clips' ? 'recommended' : selectedSort;
+    const moments = all
+      .filter(
+        (m) =>
+          (!type ||
+            (type === 'topic'
+              ? hasTopic(m)
+              : type === 'acoustic'
+                ? m.origin === 'acoustic'
+                : (m.categories ?? [m.category ?? 'other']).some((c) => c === type))) &&
+          (!chapter || inChapter(m, chapter)) &&
+          (!normalized ||
+            normalize(
+              [
+                m.title,
+                summaryText(m),
+                m.topic,
+                ...chapters.filter((c) => inChapter(m, c)).flatMap((c) => [chapterLabel(c), c.gameName]),
+                m.category && highlightKinds[m.category],
+                m.timestamp,
+              ].join(' '),
+            ).includes(normalized)) &&
+          (!saved || marks.saved.includes(m.timestampSeconds)) &&
+          (!unwatched || !marks.watched.includes(m.timestampSeconds)) &&
+          m.audioStars >= minAudio &&
+          m.chatStars >= minChat &&
+          (!clipsOnly || m.clipCount > 0),
+      )
+      .sort(compareMoments(sort));
+    return { moments, sort, selectedSort };
+  }, [
+    all,
+    type,
+    saved,
+    unwatched,
+    marks.saved,
+    marks.watched,
+    minAudio,
+    minChat,
+    clipsOnly,
+    requestedOrder,
+    canOrderByStory,
+    filters.sort,
+    chapters,
+    chapter,
+    missingClips,
+    normalized,
+  ]);
+  const selectedMoment = all.find((m) => Math.floor(m.timestampSeconds) === selectedMomentSeconds);
+  const timeline =
+    timelineResponse?.points?.length && timelineResponse.durationSeconds > 0 ? timelineResponse : null;
+  const hasFilters = Boolean(
+    normalized || chapter || type || saved || unwatched || minAudio || minChat || clipsOnly,
   );
-  const selectedMoment = useMemo(() => {
-    return (
-      moments.find((moment) => moment.timestampSeconds === selectedMomentSeconds) ??
-      null
-    );
-  }, [moments, selectedMomentSeconds]);
 
   useEffect(() => {
-    if (!isInfoOpen) {
-      return;
-    }
-
-    function handlePointerDown(event: PointerEvent) {
-      if (
-        infoPopoverRef.current &&
-        !infoPopoverRef.current.contains(event.target as Node)
-      ) {
-        setIsInfoOpen(false);
-      }
-    }
-
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape') {
-        setIsInfoOpen(false);
-      }
-    }
-
-    document.addEventListener('pointerdown', handlePointerDown);
-    document.addEventListener('keydown', handleKeyDown);
-
-    return () => {
-      document.removeEventListener('pointerdown', handlePointerDown);
-      document.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [isInfoOpen]);
-
-  useEffect(() => {
-    // The mobile page scrolls to the video after a selection, not the card.
-    if (window.matchMedia('(max-width: 767px)').matches) return;
-    selectedCardRef.current?.scrollIntoView({
-      block: 'nearest',
-      behavior: 'smooth',
-    });
+    const card = selectedCardRef.current;
+    const panel = card?.closest('.highlightListPanel');
+    if (!card || !panel || getComputedStyle(panel).overflowY !== 'auto') return;
+    const row = card.getBoundingClientRect(),
+      box = panel.getBoundingClientRect();
+    if (row.top < box.top || row.bottom > box.bottom) panel.scrollTop += row.top - box.top - 12;
   }, [selectedMomentSeconds]);
 
-  function updateQuery(next: Partial<HighlightFilters>) {
-    const merged = {
-      ...filters,
-      ...next,
-    };
-    const params = new URLSearchParams();
+  function update(next: Record<string, string | number | boolean>) {
+    feature('sort' in next ? 'order' : next.saved === 1 ? 'savedList' : 'filter');
+    // The URL changes synchronously. The hook can still describe the previous
+    // render when another input changes before the transition has finished.
+    const params = new URLSearchParams(window.location.search);
     params.set('view', 'highlights');
-
-    if (merged.sort !== 'timestamp') {
-      params.set('sort', merged.sort);
+    for (const [name, value] of Object.entries(next)) {
+      if (value === '') params.delete(name);
+      else params.set(name, String(value));
     }
+    window.history.replaceState(null, '', '/archives/' + vodId + '?' + params.toString());
+  }
 
-    if (merged.minAudioStars > 0) {
-      params.set('minAudioStars', String(merged.minAudioStars));
-    }
-
-    if (merged.minChatStars > 0) {
-      params.set('minChatStars', String(merged.minChatStars));
-    }
-
-    if (merged.hasClips !== undefined) {
-      params.set('hasClips', String(merged.hasClips));
-    }
-
-    if (selectedMomentSeconds !== undefined) {
-      params.set('moment', String(Math.floor(selectedMomentSeconds)));
-    }
-
-    startTransition(() => {
-      router.replace(`/archives/${encodeURIComponent(vodId)}?${params.toString()}`);
+  function jump(id: string) {
+    const target =
+      id === 'playing-moment'
+        ? document.querySelector<HTMLElement>('.momentCard[data-playing="true"]')
+        : document.getElementById(id);
+    if (!target) return;
+    const reveal = () => {
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({
+        block: 'start',
+        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+      });
+    };
+    if (openList && id !== 'archive-timeline') openList(reveal);
+    else reveal();
+  }
+  function seekTimeline(t: number) {
+    onSeek(Math.max(0, Math.floor(t)));
+  }
+  function reset() {
+    setPhrase('');
+    update({
+      type: '',
+      chapter: '',
+      saved: '',
+      unwatched: '',
+      minAudioStars: 0,
+      minChatStars: 0,
+      hasClips: false,
     });
   }
 
-  function seekTimeline(timestampSeconds: number) {
-    onSeek(Math.max(0, Math.floor(timestampSeconds)));
-  }
-
-  if (resultStatus === 'not-found') {
-    return (
-      <section className="highlightEmptyState">
-        <h2>この配信はまだ見どころ解析されていません</h2>
-        <p>解析JSONが用意されると、音の変化やチャット反応が表示されます。</p>
-      </section>
-    );
-  }
-
-  if (resultStatus === 'error') {
-    return (
-      <section className="highlightEmptyState highlightErrorState">
-        <h2>見どころ情報を読み込めませんでした</h2>
-        <p>時間をおいてからもう一度開いてください。</p>
-      </section>
-    );
-  }
+  const waiting = analysisStatus?.state === 'waiting' || analysisStatus?.state === 'analyzing';
+  const info = (
+    <details className={styles.about}>
+      <summary>見どころの選び方</summary>
+      {canOrderByStory ? (
+        <p>
+          「話題優先」はやり取りや話の内容が分かる場面から、「おすすめ順」は音とチャットの反応などをもとに並べます。
+        </p>
+      ) : null}
+      {analysisStatus ? <p>{statusLabel(analysisStatus)}</p> : null}
+      <p>
+        この配信で声や音が変わったところ、チャットで反応が続いたところを選んでいます。文章には聞き違いや読み上げが含まれる場合があります。話題が分からないときは、確認できた反応だけを載せています。
+      </p>
+    </details>
+  );
 
   return (
-    <section className="highlightExplorerLayout" aria-busy={isPending}>
-      <div className="highlightPlayerColumn">
-        {selectedMoment ? (
-          <div className="selectedMomentSummary">
-            <span className="selectedMomentBadge">選択中</span>
-            <div>
-              <p>{selectedMoment.timestamp}</p>
-              <span>見どころの5秒前から再生します。始まらない場合はプレイヤーの▶を押してください</span>
-            </div>
+    <section className={'highlightExplorerLayout ' + styles.explorer}>
+      <SceneDeck
+        clock={clock}
+        moments={moments}
+        selected={selectedMoment}
+        playing={playingMoment}
+        onSelect={(m) => onSelectMoment(m, 'deck')}
+        jump={jump}
+      />
+      <div className={'highlightPlayerColumn ' + styles.playerTools} id="archive-timeline" tabIndex={-1}>
+        <div className="timelinePanel">
+          <div className={styles.timelineTitle}>
+            <h2>
+              <ChartNoAxesCombined size={19} aria-hidden />
+              盛り上がりグラフ
+            </h2>
+            <CurrentTime clock={clock} />
+            <button type="button" className={styles.jump} onClick={() => jump('archive-moments')}>
+              一覧へ
+            </button>
           </div>
-        ) : null}
-        {timelineResponse && timelineResponse.points.length > 0 ? (
-          <div className="timelinePanel">
-            {chaptersResponse && chaptersResponse.chapters.length > 0 ? (
-              <ChapterStrip
-                chapters={chaptersResponse.chapters}
-                durationSeconds={chaptersResponse.durationSeconds}
-                onSeek={seekTimeline}
-              />
-            ) : null}
-            <TimelineGraph
-              title="音の変化"
-              tone="audio"
-              points={timelineResponse.points}
-              durationSeconds={timelineResponse.durationSeconds}
-              selectedMomentSeconds={selectedMoment?.timestampSeconds}
-              getValue={(point) => point.audio.level}
-              getPeakTimestamp={(point) => point.audio.peakTimestampSeconds}
-              renderTooltip={(point) =>
-                `${formatTimestamp(point.audio.peakTimestampSeconds)} 音の変化: ${Math.round(point.audio.level)} / 100`
-              }
+          {chapters.length ? (
+            <ChapterStrip
+              clock={clock}
+              chapters={chapters}
+              durationSeconds={chaptersResponse!.durationSeconds}
               onSeek={seekTimeline}
             />
-            <TimelineGraph
-              title="チャット速度"
-              tone="chat"
-              points={timelineResponse.points}
-              durationSeconds={timelineResponse.durationSeconds}
-              selectedMomentSeconds={selectedMoment?.timestampSeconds}
-              getValue={(point) => point.chat.level}
-              getPeakTimestamp={(point) => point.chat.peakTimestampSeconds}
-              renderTooltip={(point) =>
-                `${formatTimestamp(point.chat.peakTimestampSeconds)} 直近10秒: ${point.chat.messageCount10s}件`
-              }
-              onSeek={seekTimeline}
-            />
-          </div>
-        ) : null}
+          ) : null}
+          {timeline ? (
+            <>
+              <p className="timelineGuide">
+                <span>見どころ</span>
+                　縦軸はこの配信内での強さの目安です。タップで再生、ドラッグで拡大。矢印キーと Enter
+                でも再生できます。
+              </p>
+              {(['audio', 'chat'] as const).map((tone) =>
+                analysisStatus?.[tone] === false ? (
+                  <p key={tone} className={styles.missing}>
+                    {tone === 'audio' ? '音声' : 'チャット'}のデータがありません。
+                  </p>
+                ) : (
+                  <SignalTimeline
+                    key={tone}
+                    tone={tone}
+                    points={timeline.points}
+                    durationSeconds={timeline.durationSeconds}
+                    clock={clock}
+                    moments={moments}
+                    selected={playingMoment ?? selectedMoment}
+                    onSelectMoment={(m) => {
+                      feature(tone === 'chat' ? 'graphChat' : 'graphAudio');
+                      onSelectMoment(m, 'graph');
+                    }}
+                    onSeek={(t) => {
+                      feature(tone === 'chat' ? 'graphChat' : 'graphAudio');
+                      seekTimeline(t);
+                    }}
+                  />
+                ),
+              )}
+            </>
+          ) : (
+            <p className={styles.missing}>
+              {waiting ? '解析後にグラフが表示されます。' : 'グラフを表示できません。'}
+            </p>
+          )}
+        </div>
       </div>
 
-      <aside className="highlightListPanel">
-        <div className="highlightListHeader">
-          <div>
-            <h2>見どころ探索</h2>
-            <p>{momentsResponse?.momentCount ?? 0}件</p>
-          </div>
-          <div className="highlightHeaderActions">
-            <div
-              ref={infoPopoverRef}
-              className="highlightInfoPopoverWrap"
-              onMouseEnter={() => setIsInfoOpen(true)}
-              onMouseLeave={() => setIsInfoOpen(false)}
-            >
+      <aside className={'highlightListPanel ' + styles.panel} id="archive-moments" tabIndex={-1}>
+        <div className={styles.heading}>
+          <h2>
+            見どころ<span aria-live="polite">{moments.length}件</span>
+          </h2>
+          {all.length ? (
+            <>
+              <div className={styles.sort}>
+                <label>
+                  <span>並び順</span>
+                  <select
+                    value={sort}
+                    aria-label="見どころの並び順"
+                    onChange={(e) => update({ sort: e.target.value })}
+                  >
+                    {orders.map((o) => (
+                      <option
+                        key={o.value}
+                        value={o.value}
+                        disabled={o.value === 'clips' && missingClips}
+                      >
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
               <button
                 type="button"
-                className="highlightAboutLink"
-                aria-expanded={isInfoOpen}
-                aria-controls="highlight-info-popover"
-                onClick={() => setIsInfoOpen((current) => !current)}
-                onFocus={() => setIsInfoOpen(true)}
+                className={styles.filterTrigger}
+                aria-label="絞り込み"
+                onClick={() => setShowFilters(!showFilters)}
+                aria-expanded={showFilters}
+                aria-controls="scene-filters"
+                data-active={hasFilters}
               >
-                解析のしくみ
+                <ListFilter aria-hidden size={17} />
+                <span>絞り込み</span>
               </button>
-              {isInfoOpen ? (
-                <div
-                  id="highlight-info-popover"
-                  className="highlightInfoPopover"
-                  role="dialog"
-                  aria-label="見どころ探索について"
-                >
-                  <h3>見どころ探索について</h3>
-                  <p>
-                    配信中の音の変化とチャットの反応を解析し、変化が大きかった場面を探しやすくしています。
-                  </p>
-                  <dl>
-                    <div>
-                      <dt>音の変化</dt>
-                      <dd>普段より急に音が大きくなった場面</dd>
-                    </div>
-                    <div>
-                      <dt>チャット反応</dt>
-                      <dd>短時間にコメントが増えた場面</dd>
-                    </div>
-                  </dl>
-                  <p>
-                    星は面白さやおすすめ度ではなく、このアーカイブ内での相対的な変化の強さです。
-                  </p>
-                </div>
-              ) : null}
+              <Community clips={momentsResponse?.communityClips ?? []} onSeek={seekTimeline} />
+            </>
+          ) : null}
+          {all.length ? (
+            <button
+              type="button"
+              className={styles.find}
+              title="配信内を検索"
+              ref={searchToggle}
+              onClick={toggleSearch}
+              aria-expanded={searching}
+              aria-label={searching ? 'この配信内の検索を閉じる' : 'この配信内を検索'}
+            >
+              <Search size={16} aria-hidden />
+              <span>配信内を検索</span>
+            </button>
+          ) : null}
+          <button
+            type="button"
+            aria-label="グラフへ"
+            className={styles.jump}
+            onClick={() => jump('archive-timeline')}
+          >
+            <ChartNoAxesCombined size={16} />
+            <span>グラフへ</span>
+          </button>
+          {searching ? (
+            <div className={styles.quickFind}>
+              <Search size={17} aria-hidden />
+              <input
+                ref={localSearch}
+                type="search"
+                aria-label="見どころの話題・内容"
+                placeholder="話題・内容・時刻で探す"
+                value={phrase}
+                maxLength={80}
+                onChange={(e) => {
+                  if (!phrase.trim() && e.target.value.trim()) feature('search');
+                  setPhrase(e.target.value);
+                }}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing) return;
+                  if (e.key === 'Escape') {
+                    e.preventDefault();
+                    toggleSearch();
+                  }
+                  if (e.key === 'Enter' && moments.length) {
+                    e.preventDefault();
+                    e.currentTarget.blur();
+                    onSelectMoment(moments[0]);
+                  }
+                }}
+              />
+              <button type="button" aria-label="検索を閉じる" onClick={toggleSearch}>
+                <X size={18} aria-hidden />
+              </button>
             </div>
-            {isPending ? <span className="highlightLoadingPill">読み込み中</span> : null}
-          </div>
+          ) : null}
         </div>
-
-        <div className="highlightControls">
-          <label className="highlightControl">
-            <span>並び順</span>
-            <select
-              value={filters.sort}
-              onChange={(event) =>
-                updateQuery({ sort: event.target.value as HighlightSort })
-              }
-              aria-label="見どころの並び順"
+        {analysisStatus &&
+        (analysisStatus.state !== 'complete' || analysisStatus.advanced === 'unavailable') ? (
+          <p className={styles.status} role="status">
+            {statusLabel(analysisStatus)}
+          </p>
+        ) : null}
+        {resultStatus === 'not-found' ? (
+          <section className="highlightEmptyState">
+            <h3>
+              {analysisStatus?.state === 'unavailable'
+                ? 'この配信は解析できませんでした'
+                : analysisStatus?.state === 'analyzing'
+                  ? '見どころを解析中です'
+                  : 'この配信の見どころは準備中です'}
+            </h3>
+            <p>
+              {analysisStatus?.availability === 'available'
+                ? 'アーカイブはそのまま視聴できます。'
+                : '公開状況はTwitchでご確認ください。'}
+            </p>
+          </section>
+        ) : resultStatus === 'error' ? (
+          <section className="highlightEmptyState highlightErrorState">
+            <h3>見どころ情報を読み込めませんでした</h3>
+            <p>時間をおいてから再度お試しください。</p>
+            <button
+              type="button"
+              className={styles.smallButton}
+              onClick={() => window.location.reload()}
             >
-              {sortOptions.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label className="highlightControl">
-            <span>音</span>
-            <select
-              value={filters.minAudioStars}
-              onChange={(event) =>
-                updateQuery({ minAudioStars: Number(event.target.value) })
-              }
-              aria-label="音の変化の最小星数"
-            >
-              {starFilterOptions.map((stars) => (
-                <option key={stars} value={stars}>
-                  {stars === 0 ? 'すべて' : `★${stars}以上`}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label className="highlightControl">
-            <span>チャット</span>
-            <select
-              value={filters.minChatStars}
-              onChange={(event) =>
-                updateQuery({ minChatStars: Number(event.target.value) })
-              }
-              aria-label="チャット反応の最小星数"
-            >
-              {starFilterOptions.map((stars) => (
-                <option key={stars} value={stars}>
-                  {stars === 0 ? 'すべて' : `★${stars}以上`}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label className="highlightClipToggle">
-            <input
-              type="checkbox"
-              checked={filters.hasClips === true}
-              onChange={(event) =>
-                updateQuery({ hasClips: event.target.checked ? true : undefined })
-              }
-            />
-            <span>Clipありのみ</span>
-          </label>
-        </div>
-
-        {moments.length === 0 ? (
-          <div className="highlightFilterEmpty">
-            この条件に合う見どころはありません
-          </div>
+              再読み込み
+            </button>
+          </section>
         ) : (
-          <div className="momentList">
-            {moments.map((moment) => {
-              const isSelected = selectedMoment?.timestampSeconds === moment.timestampSeconds;
+          <>
+            <div id="scene-filters" className={styles.drawer} hidden={!showFilters}>
+              <div className={styles.filters}>
+                {chapters.length > 1 ? (
+                  <label className={styles.byChapter}>
+                    <span>チャプター</span>
+                    <select
+                      aria-label="見どころのチャプター"
+                      value={chapter?.startSeconds ?? ''}
+                      onChange={(e) => update({ chapter: e.target.value })}
+                    >
+                      <option value="">すべてのチャプター</option>
+                      {chapters.map((c) => (
+                        <option key={c.startSeconds} value={c.startSeconds}>
+                          {formatTimestamp(c.startSeconds)}　{chapterLabel(c)}（
+                          {all.filter((m) => inChapter(m, c)).length}件）
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ) : null}
+                <label>
+                  <span>種類</span>
+                  <select
+                    value={type}
+                    aria-label="見どころの種類"
+                    onChange={(e) => update({ type: e.target.value })}
+                  >
+                    <option value="">すべての種類</option>
+                    {topics ? <option value="topic">話題あり（{topics}）</option> : null}
+                    {sounds ? <option value="acoustic">声に似た音（{sounds}）</option> : null}
+                    {Object.entries(highlightKinds).map(([k, v]) => (
+                      <option key={k} value={k}>
+                        {v}
+                      </option>
+                    ))}
+                  </select>
+                </label>
 
-              return (
-                <article
-                  key={`${moment.timestampSeconds}-${moment.timestamp}`}
-                  ref={isSelected ? selectedCardRef : undefined}
-                  className={`momentCard ${isSelected ? 'isSelected' : ''} ${moment.thumbnailUrl ? 'hasThumbnail' : ''}`}
+                <button
+                  type="button"
+                  aria-pressed={type === 'topic'}
+                  onClick={() => update({ type: type === 'topic' ? '' : 'topic' })}
+                  disabled={!topics}
                 >
-                  {moment.thumbnailUrl ? (
-                    <div className="momentThumbnail">
-                      <Image
-                        src={resolveThumbnailUrl(moment.thumbnailUrl)}
-                        unoptimized
-                        alt={`${moment.timestamp}付近の見どころサムネイル`}
-                        fill
-                        sizes="(max-width: 720px) 100vw, 150px"
-                        style={{ objectFit: 'cover' }}
-                        onError={(event) => {
-                          event.currentTarget
-                            .closest('.momentThumbnail')
-                            ?.setAttribute('hidden', '');
-                        }}
+                  話題あり（{topics}）
+                </button>
+              </div>
+              <div className={styles.toggles}>
+                <button
+                  type="button"
+                  aria-pressed={saved}
+                  onClick={() => update({ saved: saved ? '' : 1 })}
+                >
+                  <Bookmark size={16} aria-hidden />
+                  保存済み
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={unwatched}
+                  onClick={() => update({ unwatched: unwatched ? '' : 1 })}
+                >
+                  未視聴
+                </button>
+                <details className={styles.more}>
+                  <summary aria-label="星・クリップの絞り込み">
+                    <ListFilter size={16} aria-hidden />
+                    <span className={styles.fullLabel}>星・クリップ</span>
+                    <span className={styles.shortLabel}>詳細</span>
+                    <ChevronDown size={14} aria-hidden />
+                  </summary>
+                  <div>
+                    <label>
+                      音の変化
+                      <select
+                        value={minAudio}
+                        onChange={(e) => update({ minAudioStars: e.target.value })}
+                        aria-label="音の変化の最小星数"
+                      >
+                        {starFilterOptions.map((n) => (
+                          <option key={n} value={n}>
+                            {n ? '★' + n + '以上' : 'すべて'}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      チャット
+                      <select
+                        value={minChat}
+                        onChange={(e) => update({ minChatStars: e.target.value })}
+                        aria-label="チャット反応の最小星数"
+                      >
+                        {starFilterOptions.map((n) => (
+                          <option key={n} value={n}>
+                            {n ? '★' + n + '以上' : 'すべて'}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={clipsOnly}
+                        disabled={missingClips}
+                        onChange={(e) => update({ hasClips: e.target.checked })}
                       />
-                    </div>
-                  ) : null}
-
-                  <div className="momentCardBody">
-                    <div className="momentCardTop">
-                      <div>
+                      クリップありのみ
+                    </label>
+                  </div>
+                </details>
+              </div>
+            </div>
+            {all.some(
+              (m) =>
+                m.story?.kind === 'speech' || m.story?.kind === 'exchange' || m.wording === 'transcript',
+            ) ? (
+              <p className={styles.caution}>要約に聞き違いや読み上げが混じることがあります。</p>
+            ) : null}
+            {missingClips ? (
+              <div className={styles.missing} role="status">
+                {clipStatus === 'pending'
+                  ? 'クリップを確認中です。'
+                  : 'クリップを取得できませんでした。'}
+                {selectedSort === 'clips' ||
+                (query.get('hasClips') ?? String(filters.hasClips)) === 'true'
+                  ? 'クリップの条件を外して表示しています。'
+                  : null}{' '}
+                <button
+                  type="button"
+                  className={styles.smallButton}
+                  disabled={checkingClips}
+                  onClick={() => checkClips(() => router.refresh())}
+                >
+                  {checkingClips ? '確認中…' : 'クリップを再確認'}
+                </button>
+              </div>
+            ) : clipStatus === 'partial' ? (
+              <p className={styles.missing} role="status">
+                一部の期間のみクリップを確認できました。
+              </p>
+            ) : null}
+            {hasFilters ? (
+              <button type="button" className={styles.reset} onClick={reset}>
+                {chapter ? <span className={styles.activeChapter}>{chapterLabel(chapter)}</span> : null}
+                {moments.length}件　絞り込みを解除
+              </button>
+            ) : null}
+            {marks.temporary ? (
+              <p role="status" className={styles.missing}>
+                このブラウザでは一時保存になります。
+              </p>
+            ) : null}
+            {moments.length === 0 ? (
+              <p className="highlightFilterEmpty">
+                {!all.length
+                  ? 'この配信で見どころは見つかりませんでした。'
+                  : saved
+                    ? 'この条件で保存済みの場面はありません。'
+                    : 'この条件に合う見どころはありません。'}
+              </p>
+            ) : (
+              <div className="momentList">
+                {moments.map((moment, index) => {
+                  const at = moment.timestampSeconds;
+                  const wideTitle = !!moment.title && Array.from(moment.title).length > 22;
+                  const isSelected = selectedMoment === moment;
+                  const isPlaying = moment === playingMoment;
+                  const image = moment.thumbnailUrl ? resolveThumbnailUrl(moment.thumbnailUrl) : null;
+                  const marked = marks.saved.includes(at);
+                  const watched = marks.watched.includes(at);
+                  const seconds =
+                    moment.endSeconds != null ? moment.endSeconds - playbackStart(moment) : null;
+                  return (
+                    <article
+                      {...sceneAttributes(moment, index + 1, sort)}
+                      key={at}
+                      ref={isSelected ? selectedCardRef : undefined}
+                      id={isSelected ? 'selected-moment' : undefined}
+                      tabIndex={isSelected || isPlaying ? -1 : undefined}
+                      data-playing={isPlaying}
+                      data-origin={moment.origin}
+                      data-story={moment.story?.kind}
+                      aria-current={isPlaying ? 'time' : undefined}
+                      className={
+                        'momentCard ' +
+                        styles.card +
+                        (isSelected ? ' isSelected' : '') +
+                        (image ? ' hasThumbnail' : '')
+                      }
+                    >
+                      <div className={styles.itemHeader}>
+                        {image ? (
+                          <button
+                            type="button"
+                            className={'momentThumbnail ' + styles.thumb}
+                            aria-label={
+                              moment.timestamp +
+                              'の見どころを見る' +
+                              (seconds == null ? '' : '（' + formatDuration(seconds) + '）')
+                            }
+                            onClick={() => onSelectMoment(moment)}
+                          >
+                            <Image
+                              src={image}
+                              alt=""
+                              unoptimized
+                              fill
+                              sizes="128px"
+                              style={{ objectFit: 'cover' }}
+                              onError={(e) => {
+                                e.currentTarget.closest('.momentThumbnail')?.setAttribute('hidden', '');
+                              }}
+                            />
+                            <span aria-hidden className={styles.thumbPlay}>
+                              <Play fill="currentColor" size={18} />
+                            </span>
+                            {seconds != null ? (
+                              <span className={styles.length}>{formatDuration(seconds)}</span>
+                            ) : null}
+                          </button>
+                        ) : null}
+                        <div className={styles.words}>
+                          <div className={styles.itemMeta}>
+                            <button
+                              type="button"
+                              className="momentTimestamp momentTimestampButton"
+                              aria-label={moment.timestamp + 'から再生'}
+                              onClick={() => onSeek(at)}
+                            >
+                              {moment.timestamp}
+                            </button>
+                            {moment.origin === 'conversation' ? (
+                              <span className={styles.origin}>
+                                {moment.story?.kind === 'chat' ? 'チャットの話題' : '会話'}
+                              </span>
+                            ) : moment.origin === 'acoustic' ? (
+                              <span className={styles.origin}>音から推定</span>
+                            ) : moment.story?.kind === 'chat' ? (
+                              <span>チャット</span>
+                            ) : moment.category ? (
+                              <span>{highlightKinds[moment.category]}</span>
+                            ) : null}
+                            {seconds != null ? (
+                              <span className={image ? styles.whenMissing : undefined}>
+                                {formatDuration(seconds)}
+                              </span>
+                            ) : null}
+                          </div>
+                          {moment.title && !wideTitle ? <SceneTitle title={moment.title} /> : null}
+                          {isSelected || isPlaying ? (
+                            <span className="momentSelectedText">{isPlaying ? '再生中' : '選択中'}</span>
+                          ) : null}
+                          {watched ? (
+                            <span className={styles.seen}>
+                              <Check size={13} aria-hidden />
+                              視聴済み
+                            </span>
+                          ) : null}
+                        </div>
                         <button
                           type="button"
-                          className="momentTimestamp momentTimestampButton"
-                          aria-label={`${moment.timestamp}から再生`}
-                          onClick={() => onSeek(moment.timestampSeconds)}
+                          className={styles.bookmark}
+                          aria-label={moment.timestamp + (marked ? 'の保存を解除' : 'を保存')}
+                          aria-pressed={marked}
+                          onClick={() => {
+                            if (!marked) sceneAction('save', moment);
+                            marks.toggle(at);
+                          }}
                         >
-                          {moment.timestamp}
+                          <Bookmark size={19} fill={marked ? 'currentColor' : 'none'} aria-hidden />
                         </button>
                       </div>
-                      {isSelected ? (
-                        <span className="momentSelectedText">選択中</span>
+                      {wideTitle ? <h3 className={styles.wideTitle}>{moment.title}</h3> : null}
+                      {summaryText(moment) ? (
+                        <p className={styles.description}>{summaryText(moment)}</p>
+                      ) : viewerReason(moment) ? (
+                        <p className={styles.limited}>{viewerReason(moment)}</p>
                       ) : null}
-                    </div>
-
-                    <div className="momentSignals">
-                      <div className="momentSignal">
-                        <span>音の変化</span>
-                        <Stars value={moment.audioStars} label="音の変化" />
+                      {moment.wording === 'editor' &&
+                      (moment.story?.titleEdited || moment.story?.descriptionEdited || !moment.story) ? (
+                        <p className={styles.sourceNote}>編集済み</p>
+                      ) : null}
+                      <div className={'momentCardActions ' + styles.actions}>
+                        <button
+                          type="button"
+                          className="watchMomentButton"
+                          onClick={() => onSelectMoment(moment)}
+                        >
+                          <Play size={15} fill="currentColor" aria-hidden />
+                          {isPlaying ? 'もう一度' : 'ここから見る'}
+                        </button>
+                        <button
+                          type="button"
+                          className="shareMomentButton"
+                          onClick={() => onShareMoment(moment)}
+                        >
+                          <Link2 size={16} aria-hidden />
+                          共有
+                        </button>
+                        <Evidence moment={moment} status={analysisStatus} onSeek={onSeek} />
                       </div>
-                      <div className="momentSignal">
-                        <span>チャット反応</span>
-                        <Stars value={moment.chatStars} label="チャット反応" />
-                      </div>
-                    </div>
-
-                    {moment.clipCount > 0 ? (
-                      <div className="momentClips">
-                        <p className="momentClipCount">
-                          Clip {moment.clipCount}件
-                        </p>
-                        {moment.clips.map((clip) => (
+                      {shareFeedbackMomentSeconds === at ? (
+                        manualLink ? (
+                          <label className={styles.manualLink}>
+                            <span role="status">
+                              自動でコピーできませんでした。下のリンクを選んでコピーしてください。
+                            </span>
+                            <input
+                              readOnly
+                              value={manualLink}
+                              aria-label="見どころの共有リンク"
+                              onFocus={(event) => event.currentTarget.select()}
+                              onClick={(event) => event.currentTarget.select()}
+                            />
+                          </label>
+                        ) : (
+                          <p role="status" className="shareMomentFeedback">
+                            リンクをコピーしました
+                          </p>
+                        )
+                      ) : null}
+                      {moment.clips.map((clip) =>
+                        clipTarget(clip.url) ? (
                           <a
                             key={clip.id}
-                            className="momentClipCard"
                             href={clip.url}
                             target="_blank"
                             rel="noreferrer noopener"
+                            className={styles.clip}
                           >
-                            <span className="momentClipThumb">
-                              <Image
-                                src={clip.thumbnailUrl}
-                                alt=""
-                                fill
-                                sizes="96px"
-                                style={{ objectFit: 'cover' }}
-                              />
-                            </span>
-                            <span className="momentClipInfo">
-                              <strong>{clip.title}</strong>
-                              <small>
-                                {clip.creatorName} ・ {formatViews(clip.viewCount)}視聴 ・{' '}
-                                {formatDuration(clip.duration)}
-                              </small>
-                            </span>
+                            <Radio size={15} aria-hidden />
+                            {clip.title} ・{formatViews(clip.viewCount)}視聴 ・
+                            {formatDuration(clip.duration)}
                           </a>
-                        ))}
-                      </div>
-                    ) : null}
-
-                  </div>
-                  <div className="momentCardActions">
-                    <button
-                      type="button"
-                      className="watchMomentButton"
-                      onClick={() => onSelectMoment(moment)}
-                    >
-                      ▶ ここから見る
-                    </button>
-                    <button
-                      type="button"
-                      className="shareMomentButton"
-                      onClick={() => onShareMoment(moment)}
-                    >
-                      <span aria-hidden="true">🔗</span>
-                      共有
-                    </button>
-                  </div>
-                  {shareFeedbackMomentSeconds === moment.timestampSeconds ? (
-                    <p className="shareMomentFeedback">リンクをコピーしました</p>
-                  ) : null}
-                </article>
-              );
-            })}
-          </div>
+                        ) : null,
+                      )}
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+            <Link
+              href="/archives/search"
+              prefetch={false}
+              className={styles.searchLink}
+              aria-label="ほかの配信を検索"
+            >
+              <Search size={16} aria-hidden />
+              ほかの配信も探す
+            </Link>
+            {info}
+            <p className={styles.localNote}>保存と視聴済みの記録はこのブラウザに残ります。</p>
+          </>
         )}
       </aside>
     </section>

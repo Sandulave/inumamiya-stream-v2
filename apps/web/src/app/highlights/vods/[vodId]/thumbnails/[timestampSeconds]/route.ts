@@ -1,4 +1,5 @@
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
+const API_BASE_URL =
+  process.env.ARCHIVE_API_URL ?? process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 
 function errorResponse(status: number) {
   return Response.json(
@@ -32,13 +33,14 @@ export async function GET(
     }
 
     const contentType = response.headers.get('Content-Type');
-    if (!contentType?.startsWith('image/')) {
+    if (!contentType || !/^image\/(?:webp|png|jpeg)(?:;|$)/i.test(contentType)) {
       return errorResponse(502);
     }
 
     const headers = new Headers({
       'Content-Type': contentType,
-      'Cache-Control': response.headers.get('Cache-Control') ?? 'public, max-age=86400',
+      'X-Content-Type-Options': 'nosniff',
+      'Cache-Control': 'private, max-age=60, must-revalidate',
     });
     for (const name of ['ETag', 'Last-Modified']) {
       const value = response.headers.get(name);

@@ -1,10 +1,14 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { Suspense } from 'react';
+import { collects } from '@/lib/audience-server';
 import AnalyticsTracker from './components/AnalyticsTracker';
 import "./globals.css";
 import "./mobile.css";
 import "./station.css";
+// Shared by the three viewer routes. A per-component import joins their
+// otherwise independent page styles in the production CSS bundle.
+import "./components/usage.css";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -40,9 +44,19 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       lang="ja"
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col">
+      <body
+        className="min-h-full flex flex-col"
+        data-audience-enabled={collects() ? "on" : undefined}
+        data-audience-lab={
+          process.env.ARCHIVE_LOCAL_PREVIEW === "1" && process.env.AUDIENCE_TEST_DB === "1"
+            ? "local"
+            : undefined
+        }
+      >
         {children}
-        <Suspense fallback={null}><AnalyticsTracker /></Suspense>
+        <Suspense fallback={null}>
+          <AnalyticsTracker />
+        </Suspense>
       </body>
     </html>
   );

@@ -1,134 +1,109 @@
-"use client";
+'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import { profileGallery } from '../../data/streamerData';
 
-type Props = {
-  initialImage?: string;
-};
+const icon = '/icon.png';
 
-export default function ProfileSlider({ initialImage }: Props) {
-  const dragRef = useRef<HTMLDivElement | null>(null);
-  const autoRef = useRef<HTMLDivElement | null>(null);
-  const pointerIdRef = useRef<number | null>(null);
-  const startXRef = useRef(0);
-  const startTranslateRef = useRef(0);
-  const [isDragging, setIsDragging] = useState(false);
+export default function ProfileSlider({ initialImage }: { initialImage?: string }) {
+  const [missing, setMissing] = useState<string[]>([]);
+  const [index, setIndex] = useState(0);
+  const [hover, setHover] = useState(false);
+  const down = useRef<{ id: number; x: number } | null>(null);
+  const swiped = useRef(false);
+  const avatar = initialImage?.startsWith('https://static-cdn.jtvnw.net/') ? initialImage : icon;
+  const images = [
+    { alt: 'いぬまみや', src: missing.includes(avatar) ? icon : avatar },
+    ...profileGallery.filter((photo) => !missing.includes(photo.src)),
+  ];
+  const count = images.length;
+  const active = index % count;
+  const image = images[active];
 
+  // Only load the current photo. A missing gallery or a slow image host
+  // must not leave a broken portrait, or make a hidden profile poll forever.
   useEffect(() => {
-    const dragEl = dragRef.current;
-    const autoEl = autoRef.current;
-    if (!dragEl || !autoEl) return;
-    const d = dragEl as HTMLDivElement;
-    const a = autoEl as HTMLDivElement;
+    if (!hover || count < 2) return;
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const timer = window.setInterval(() => {
+      if (!document.hidden && !reduce.matches) setIndex((i) => (i + 1) % count);
+    }, 3600);
+    return () => clearInterval(timer);
+  }, [hover, count]);
 
-    function getTranslateX(el: HTMLElement) {
-      const s = window.getComputedStyle(el);
-      const t = s.transform || 'none';
-      if (t === 'none') return 0;
-      const m = t.match(/matrix\(([-0-9., ]+)\)/);
-      if (m) {
-        const parts = m[1].split(',').map((p) => parseFloat(p));
-        return parts[4] || 0;
-      }
-      const m3d = t.match(/matrix3d\(([-0-9., ]+)\)/);
-      if (m3d) {
-        const parts = m3d[1].split(',').map((p) => parseFloat(p));
-        return parts[12] || 0;
-      }
-      return 0;
-    }
-
-    function onPointerDown(e: PointerEvent) {
-      // only left button
-      if (e.button !== 0) return;
-      pointerIdRef.current = e.pointerId;
-      d.setPointerCapture(e.pointerId);
-      startXRef.current = e.clientX;
-      startTranslateRef.current = getTranslateX(d as HTMLElement);
-      setIsDragging(true);
-      d.classList.add('dragging');
-      // pause auto animation while dragging
-      a.style.animationPlayState = 'paused';
-      // prevent image dragging
-      document.body.style.userSelect = 'none';
-    }
-
-    function onPointerMove(e: PointerEvent) {
-      if (pointerIdRef.current !== e.pointerId || !isDragging) return;
-      const dx = e.clientX - startXRef.current;
-      const newTx = startTranslateRef.current + dx;
-      d.style.transform = `translateX(${newTx}px)`;
-      // decide to prevent vertical scrolling when horizontal dragged sufficiently
-      if (Math.abs(dx) > 10) {
-        e.preventDefault();
-      }
-    }
-
-    function endDrag(e: PointerEvent) {
-      if (pointerIdRef.current !== e.pointerId) return;
-      try {
-        d.releasePointerCapture(e.pointerId);
-      } catch {}
-      pointerIdRef.current = null;
-      setIsDragging(false);
-      d.classList.remove('dragging');
-      document.body.style.userSelect = '';
-      // leave the dragEl transform as-is so position persists
-      // if viewport is hovered, resume auto animation
-      // note: :hover CSS will also resume; ensure it is allowed
-    }
-
-    dragEl.addEventListener('pointerdown', onPointerDown, { passive: false });
-    const onPointerMoveWindow = (ev: Event) => onPointerMove(ev as PointerEvent);
-    const onPointerUpWindow = (ev: Event) => endDrag(ev as PointerEvent);
-    const onPointerCancelWindow = (ev: Event) => endDrag(ev as PointerEvent);
-
-    window.addEventListener('pointermove', onPointerMoveWindow, { passive: false });
-    window.addEventListener('pointerup', onPointerUpWindow);
-    window.addEventListener('pointercancel', onPointerCancelWindow);
-
-    return () => {
-      dragEl.removeEventListener('pointerdown', onPointerDown as EventListener);
-      window.removeEventListener('pointermove', onPointerMoveWindow);
-      window.removeEventListener('pointerup', onPointerUpWindow);
-      window.removeEventListener('pointercancel', onPointerCancelWindow);
-      document.body.style.userSelect = '';
-    };
-  }, [isDragging]);
-
-  // Build sequence with initial image at front
-  const seq = initialImage
-    ? [{ alt: 'Twitch プロフィール', src: initialImage }, ...profileGallery]
-    : profileGallery;
-  const items = seq.concat(seq);
+  function move(direction: number) {
+    setHover(false);
+    setIndex((active + count + direction) % count);
+  }
 
   return (
-    <div className="profileSliderViewport">
-      <div
-        className={`profileSliderDrag ${isDragging ? 'dragging' : ''}`}
-        ref={dragRef}
-        // prevent accidental image drag
-        onDragStart={(e) => e.preventDefault()}
-      >
-        <div className="profileSliderAutoTrack" ref={autoRef}>
-          {items.map((image, idx) => (
-            <div key={`${image.src}-${idx}`} className="profileSliderItem">
-              <div className="galleryImageWrapper">
-                <Image
-                  src={image.src}
-                  alt={image.alt}
-                  fill
-                  sizes="(max-width: 768px) 100vw, 220px"
-                  style={{ objectFit: 'cover', userSelect: 'none' }}
-                  draggable={false}
-                />
-              </div>
-            </div>
+    <button
+      type="button"
+      className="profileSliderViewport"
+      disabled={count < 2}
+      aria-label={
+        count > 1
+          ? `プロフィール画像を切り替える（${active + 1} / ${count}）`
+          : 'いぬまみやのプロフィール画像'
+      }
+      title={count > 1 ? 'クリック、左右キー、スワイプで画像を切り替え' : undefined}
+      onPointerEnter={(e) => {
+        if (e.pointerType === 'mouse' && e.currentTarget !== document.activeElement) setHover(true);
+      }}
+      onPointerLeave={() => setHover(false)}
+      onFocus={() => setHover(false)}
+      onKeyDown={(e) => {
+        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+        e.preventDefault();
+        move(e.key === 'ArrowRight' ? 1 : -1);
+      }}
+      onPointerDown={(e) => {
+        if (e.button !== 0 || !e.isPrimary) return;
+        setHover(false);
+        down.current = { id: e.pointerId, x: e.clientX };
+        swiped.current = false;
+        e.currentTarget.setPointerCapture(e.pointerId);
+      }}
+      onPointerCancel={() => {
+        down.current = null;
+      }}
+      onPointerUp={(e) => {
+        if (down.current?.id !== e.pointerId) return;
+        const dx = e.clientX - down.current.x;
+        down.current = null;
+        if (Math.abs(dx) < 20) return;
+        swiped.current = true;
+        move(dx > 0 ? -1 : 1);
+      }}
+      onClick={(e) => {
+        if (e.detail === 0 || !swiped.current) move(1);
+        swiped.current = false;
+      }}
+    >
+      <span className="galleryImageWrapper">
+        <Image
+          key={image.src}
+          src={image.src}
+          alt={image.alt}
+          fill
+          sizes="(max-width: 1079px) 80px, 200px"
+          unoptimized={image.src === icon}
+          style={{ objectFit: 'cover' }}
+          draggable={false}
+          onError={() => {
+            if (image.src !== icon)
+              setMissing((old) => (old.includes(image.src) ? old : [...old, image.src]));
+          }}
+        />
+      </span>
+      {count > 1 && (
+        <span className="profilePages" aria-hidden>
+          {images.map((item, i) => (
+            <span key={item.src} data-current={i === active} />
           ))}
-        </div>
-      </div>
-    </div>
+        </span>
+      )}
+    </button>
   );
 }
