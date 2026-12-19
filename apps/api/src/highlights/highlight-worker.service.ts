@@ -16,6 +16,10 @@ import {
   setControl,
 } from './archive-database';
 import { runAdvanced } from './archive-advanced';
+import {
+  announceArchivePublication,
+  DISCORD_WEBHOOK_SETTING,
+} from './archive-discord-announcement';
 import { ArchiveInventory } from './archive-inventory';
 import { attemptIndex, maintainFts, needsCatalog } from './archive-catalog';
 import { cachedChatContext } from './archive-chat-cues';
@@ -767,6 +771,13 @@ export class HighlightWorkerService {
         state?.acknowledge(video.id, order);
         summary.succeeded += 1;
 
+        if (this.scheduled && state && !ref && !order?.completedAt) {
+          await announceArchivePublication(
+            state.db,
+            this.configService.get<string>(DISCORD_WEBHOOK_SETTING),
+            video,
+          );
+        }
         if (result.cleanupWarning) {
           summary.cleanupWarnings.push({
             vodId: video.id,

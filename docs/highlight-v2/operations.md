@@ -67,6 +67,13 @@ python tools/highlight-analyzer/archive_pipeline.py prepare --offline --cache-ro
 
 ルートの `archive:worker`、`archive:analyze`、`archive:reanalyze` は従来の呼び出し先を維持。Windows 用 `scripts/analyze-missing-archives.ps1` には Discord 投稿とブラウザー起動があり、今回の検証では実行していない。既存変更では `TEMP` と `TMP` が F ドライブを参照する。V2 本体の保存先は `HIGHLIGHT_WORKER_TEMP_DIR` で別に指定する。通知スクリプトが見る公開用ディレクトリも、出力先を変えた場合は整合を確認する。
 
+### 自動解析のDiscord通知
+
+- 本番の基本解析が新しい配信の見どころを公開したときだけ、見どころへのリンクを1件投稿する。補足解析、プレビュー、手動実行、既存の公開結果の更新では投稿しない。
+- 有効にするには VPS の非公開設定 `/etc/streamer-portal/highlight.env` に既存の `DISCORD_ARCHIVE_ANALYSIS_WEBHOOK_URL` を移す。空欄なら投稿しない。同じ配信を旧Windowsバッチと両方で通知しないよう、切替後は旧バッチの通知設定を外す。
+- 送信結果は `journalctl -u streamer-highlight.service` の `[Archive Discord]` 行で確認する。Webhook値はログに出さない。送信開始を状態DBに記録してから投稿し、結果が不明でも自動で再送しない。失敗しても公開済みの解析は成功のままなので、Discord側の投稿有無と設定を確認する。
+
+
 ## 設定と上限
 
 `apps/api/.env.example` も参照。環境変数の変更は次回起動から反映。単独の Python 実行ではシェルに設定する。

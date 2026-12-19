@@ -58,6 +58,74 @@ beforeEach(async () => {
   observeArchives(library.db, [video], undefined, 240, Date.now() - 600000);
 });
 
+describe('Discord completion announcements', () => {
+  const webhook = 'https://discord.com/api/webhooks/42/fixture';
+
+  function configure() {
+    const config = new ConfigService({
+      HIGHLIGHT_WORKER_TEMP_DIR: folder,
+      HIGHLIGHT_ANALYSIS_DIR: join(folder, 'out'),
+      DISCORD_ARCHIVE_ANALYSIS_WEBHOOK_URL: webhook,
+    });
+    service = new HighlightWorkerService(
+      config,
+      {
+        getAllArchiveVideosByLogin: list,
+        getStreamByLogin: jest.fn().mockResolvedValue(null),
+      } as unknown as TwitchService,
+      storage,
+      {} as HighlightChaptersService,
+    );
+    return jest
+      .spyOn(global, 'fetch')
+      .mockResolvedValue(new Response(null, { status: 204 }));
+  }
+
+  it('posts only after a scheduled new publication succeeds', async () => {
+    const send = configure();
+    const publish = jest.spyOn(service, 'processVod').mockImplementation(() => {
+      expect(send).not.toHaveBeenCalled();
+      return Promise.resolve({});
+    });
+    expect((await service.run({ scheduled: true })).succeeded).toBe(1);
+    expect(publish).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(control(library.db, 'discordPublished:132')).toBe('sent');
+  });
+
+  it('does not post when analysis fails', async () => {
+    const send = configure();
+    jest.spyOn(service, 'processVod').mockRejectedValue(new Error('failed'));
+    expect((await service.run({ scheduled: true })).succeeded).toBe(0);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('does not post for an already published archive', async () => {
+    const send = configure();
+    jest.spyOn(storage, 'listAnalysisRefs').mockResolvedValue([ref]);
+    jest.spyOn(storage, 'getAnalysis').mockResolvedValue(prior);
+    const publish = jest.spyOn(service, 'processVod').mockResolvedValue({});
+    expect((await service.run({ scheduled: true })).succeeded).toBe(0);
+    expect(publish).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('does not post on a scheduled dry run', async () => {
+    const send = configure();
+    const publish = jest.spyOn(service, 'processVod').mockResolvedValue({});
+    await service.run({ scheduled: true, dryRun: true });
+    expect(publish).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('does not post for a manual run', async () => {
+    const send = configure();
+    jest.spyOn(service, 'processVod').mockResolvedValue({});
+    expect((await service.run()).succeeded).toBe(1);
+    expect(send).not.toHaveBeenCalled();
+  });
+});
+
 describe('scheduled R2 inventory reuse', () => {
   let settings: Record<string, string>;
   let isLive: boolean;
